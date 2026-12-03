@@ -3,11 +3,11 @@ package handler
 import (
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
-	"github.com/go-kit/log"
 	"github.com/stretchr/testify/require"
 
 	"github.com/paulojmdias/lokxy/pkg/proxy/proxyresponse"
@@ -28,7 +28,7 @@ func (f *failingDFReader) Close() error {
 // ----------------- /detected_fields tests -----------------
 
 func TestDetectedFields_VariantA_Single(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 	body := `{
 		"fields":[
 			{"label":"app","type":"string","cardinality":3,"parsers":["logfmt"]},
@@ -60,7 +60,7 @@ func TestDetectedFields_VariantA_Single(t *testing.T) {
 }
 
 func TestDetectedFields_VariantB_Merge(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	responses := []string{
 		`{"detectedFields":[{"field":"job","cardinality":2},{"field":"instance","cardinality":1}]}`,
@@ -91,7 +91,7 @@ func TestDetectedFields_VariantB_Merge(t *testing.T) {
 }
 
 func TestDetectedFields_ParsersUnionAndType(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 	responses := []string{
 		`{"fields":[{"label":"app","type":"string","cardinality":2,"parsers":["logfmt"]}]}`,
 		`{"fields":[{"label":"app","type":"","cardinality":3,"parsers":["json","logfmt"]}]}`,
@@ -120,7 +120,7 @@ func TestDetectedFields_ParsersUnionAndType(t *testing.T) {
 }
 
 func TestDetectedFields_InvalidJSONAndReaderErr(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	results := make(chan *proxyresponse.BackendResponse, 2)
 	rec1 := httptest.NewRecorder()
@@ -140,7 +140,7 @@ func TestDetectedFields_InvalidJSONAndReaderErr(t *testing.T) {
 // ----------------- /detected_field/{name}/values tests -----------------
 
 func TestDetectedFieldValues_SingleAndSorted(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 	fieldName := "job"
 
 	body := `{
@@ -170,7 +170,7 @@ func TestDetectedFieldValues_SingleAndSorted(t *testing.T) {
 }
 
 func TestDetectedFieldValues_MergeAcrossBackends(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 	fieldName := "job"
 
 	responses := []string{
@@ -202,7 +202,7 @@ func TestDetectedFieldValues_MergeAcrossBackends(t *testing.T) {
 }
 
 func TestDetectedFieldValues_InvalidJSONAndReaderErr(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 	fieldName := "env"
 
 	results := make(chan *proxyresponse.BackendResponse, 2)
@@ -241,7 +241,7 @@ func TestAddDetectedField_AccumulatesCardinality(t *testing.T) {
 }
 
 func TestHandleLokiDetectedFields_NilResponse(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	results := make(chan *proxyresponse.BackendResponse, 1)
 	results <- &proxyresponse.BackendResponse{Response: nil, BackendName: "loki1"}
@@ -256,7 +256,7 @@ func TestHandleLokiDetectedFields_NilResponse(t *testing.T) {
 }
 
 func TestHandleLokiDetectedFieldValues_NilResponse(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	results := make(chan *proxyresponse.BackendResponse, 1)
 	results <- &proxyresponse.BackendResponse{Response: nil, BackendName: "loki1"}

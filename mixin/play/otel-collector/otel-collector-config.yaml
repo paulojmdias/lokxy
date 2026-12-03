@@ -57,6 +57,11 @@ service:
     traces:
       receivers: [otlp]
       exporters: [otlp]
+    # lokxy exports its own logs over OTLP; store them in loki1 so they can be
+    # queried through lokxy itself.
+    logs/lokxy:
+      receivers: [otlp]
+      exporters: [otlphttp/loki1]
     logs/loki1:
       receivers: [filelog/service1]
       processors: [resource/service1]

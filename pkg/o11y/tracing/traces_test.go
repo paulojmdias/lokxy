@@ -3,13 +3,13 @@ package traces
 import (
 	"bufio"
 	"context"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"testing"
 
-	"github.com/go-kit/log"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/codes"
@@ -245,7 +245,7 @@ func TestHTTPTracesHandler(t *testing.T) {
 		propagation.Baggage{},
 	))
 
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	testHandler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -290,7 +290,7 @@ func TestHTTPTracesHandlerWithError(t *testing.T) {
 	otel.SetTracerProvider(tp)
 	defer tp.Shutdown(context.Background())
 
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	errorHandler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
@@ -397,7 +397,7 @@ func BenchmarkHTTPTracesHandler(b *testing.B) {
 	otel.SetTracerProvider(tp)
 	defer tp.Shutdown(context.Background())
 
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)

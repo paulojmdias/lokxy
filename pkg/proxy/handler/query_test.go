@@ -3,11 +3,11 @@ package handler
 import (
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
-	"github.com/go-kit/log"
 	"github.com/prometheus/common/model"
 	"github.com/stretchr/testify/require"
 
@@ -15,7 +15,7 @@ import (
 )
 
 func TestHandleLokiQueries_StreamResult(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	body := `{
 		"status": "success",
@@ -65,7 +65,7 @@ func TestHandleLokiQueries_StreamResult(t *testing.T) {
 }
 
 func TestHandleLokiQueries_MatrixResult(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	body := `{
 		"status": "success",
@@ -107,7 +107,7 @@ func TestHandleLokiQueries_MatrixResult(t *testing.T) {
 }
 
 func TestHandleLokiQueries_VectorResult(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	body := `{
 		"status": "success",
@@ -150,7 +150,7 @@ func TestHandleLokiQueries_VectorResult(t *testing.T) {
 }
 
 func TestHandleLokiQueries_MultipleStreamResponses(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	responses := []string{
 		`{
@@ -205,7 +205,7 @@ func TestHandleLokiQueries_MultipleStreamResponses(t *testing.T) {
 }
 
 func TestHandleLokiQueries_WithEncodingFlags(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	body := `{
 		"status": "success",
@@ -238,7 +238,7 @@ func TestHandleLokiQueries_WithEncodingFlags(t *testing.T) {
 }
 
 func TestHandleLokiQueries_WithStructuredMetadata(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	body := `{
 		"status": "success",
@@ -275,7 +275,7 @@ func TestHandleLokiQueries_WithStructuredMetadata(t *testing.T) {
 }
 
 func TestHandleLokiQueries_EmptyResult(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	body := `{
 		"status": "success",
@@ -309,7 +309,7 @@ func TestHandleLokiQueries_EmptyResult(t *testing.T) {
 }
 
 func TestHandleLokiQueries_InvalidJSON(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	results := make(chan *proxyresponse.BackendResponse, 1)
 	rec := httptest.NewRecorder()
@@ -334,7 +334,7 @@ func TestHandleLokiQueries_InvalidJSON(t *testing.T) {
 }
 
 func TestHandleLokiQueries_ResponseReaderError(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	results := make(chan *proxyresponse.BackendResponse, 1)
 	results <- wrapResponse(&http.Response{
@@ -360,7 +360,7 @@ func TestHandleLokiQueries_ResponseReaderError(t *testing.T) {
 }
 
 func TestHandleLokiQueries_PartialFailure(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	results := make(chan *proxyresponse.BackendResponse, 3)
 
@@ -411,7 +411,7 @@ func TestHandleLokiQueries_PartialFailure(t *testing.T) {
 }
 
 func TestHandleLokiQueries_NoResponses(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	results := make(chan *proxyresponse.BackendResponse)
 	close(results)
@@ -432,7 +432,7 @@ func TestHandleLokiQueries_NoResponses(t *testing.T) {
 }
 
 func TestHandleLokiQueries_MultipleEncodingFlagsDeduplication(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	responses := []string{
 		`{
@@ -479,7 +479,7 @@ func TestHandleLokiQueries_MultipleEncodingFlagsDeduplication(t *testing.T) {
 }
 
 func TestHandleLokiQueries_NoEncodingFlags(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	body := `{
 		"status": "success",
@@ -524,7 +524,7 @@ func TestEncodingFlagsEnvelope_NoFlags(t *testing.T) {
 }
 
 func TestHandleLokiQueries_EmptyBody(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	// Send a response with an empty JSON object — no recognised result type.
 	results := make(chan *proxyresponse.BackendResponse, 1)
@@ -556,7 +556,7 @@ func (f *failingQueryReader) Close() error {
 // This is the exact scenario that triggers the Grafana health-check failure:
 // each backend returns {} -> 2 for "vector(1)+vector(1)".
 func TestHandleLokiQueries_VectorSumMerge(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	// Two backends returning the same metric with the same value (health-check scenario)
 	responses := []string{
@@ -615,7 +615,7 @@ func TestHandleLokiQueries_VectorSumMerge(t *testing.T) {
 // TestHandleLokiQueries_VectorSumMergeDifferentMetrics verifies that vector
 // entries with different metric labels are kept separate (not merged).
 func TestHandleLokiQueries_VectorSumMergeDifferentMetrics(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	responses := []string{
 		`{
@@ -666,7 +666,7 @@ func TestHandleLokiQueries_VectorSumMergeDifferentMetrics(t *testing.T) {
 // TestHandleLokiQueries_MatrixSumMerge verifies that matrix entries with the
 // same metric labels are merged, summing values at the same timestamps.
 func TestHandleLokiQueries_MatrixSumMerge(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	responses := []string{
 		`{

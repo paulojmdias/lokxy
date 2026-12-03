@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -15,8 +16,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-kit/log"
-	"github.com/go-kit/log/level"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -24,6 +23,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
 	cfg "github.com/paulojmdias/lokxy/pkg/config"
+	"github.com/paulojmdias/lokxy/pkg/o11y/logging"
 	"github.com/paulojmdias/lokxy/pkg/o11y/metrics"
 	"github.com/paulojmdias/lokxy/pkg/proxy/proxyresponse"
 )
@@ -36,7 +36,7 @@ const nonexistentCAFile = "/nonexistent/ca.pem"
 
 // mustMux builds a Proxy from config and returns a serve mux with the
 // lifecycle endpoint disabled, failing the test on construction errors.
-func mustMux(tb testing.TB, logger log.Logger, config *cfg.Config) *http.ServeMux {
+func mustMux(tb testing.TB, logger *slog.Logger, config *cfg.Config) *http.ServeMux {
 	tb.Helper()
 	p, err := New(logger, config)
 	require.NoError(tb, err)
@@ -88,7 +88,7 @@ func mkConfig(urls ...string) *cfg.Config {
 // ---------- tests ----------
 
 func TestProxy_ApiRoute_FanOutAndAggregateHook(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	s1 := mkUpstreamServer(t, map[string]http.HandlerFunc{
 		"/loki/api/v1/labels": func(w http.ResponseWriter, _ *http.Request) {
@@ -122,7 +122,7 @@ func TestProxy_ApiRoute_FanOutAndAggregateHook(t *testing.T) {
 }
 
 func TestProxy_DetectedFieldValues_PathExtractionAndMerge(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 	encoded := url.PathEscape("foo/bar")
 	upPath := "/loki/api/v1/detected_field/" + encoded + "/values"
 
@@ -172,7 +172,7 @@ func TestProxy_DetectedFieldValues_PathExtractionAndMerge(t *testing.T) {
 }
 
 func TestProxy_UnknownPath_ForwardsFirstResponseWithGzipBody(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	plain := []byte(`{"hello":"world"}`)
 	gz := mkGzip(plain)
@@ -197,7 +197,7 @@ func TestProxy_UnknownPath_ForwardsFirstResponseWithGzipBody(t *testing.T) {
 }
 
 func TestProxy_FanOut_POSTBodyReused(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	var got1, got2 string
 	up := "/loki/api/v1/query"
@@ -237,7 +237,7 @@ func TestProxy_FanOut_POSTBodyReused(t *testing.T) {
 }
 
 func TestProxy_QueryRange_SlowStreamingBody_NotCanceledBeforeMerge(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	up := "/loki/api/v1/query_range"
 
@@ -297,7 +297,7 @@ func TestProxy_QueryRange_SlowStreamingBody_NotCanceledBeforeMerge(t *testing.T)
 }
 
 func TestProxy_UpstreamHeadersInjected(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	var seen string
 	up := "/loki/api/v1/labels"
@@ -324,7 +324,7 @@ func TestProxy_UpstreamHeadersInjected(t *testing.T) {
 }
 
 func TestProxy_DetectedFieldValues_UpstreamFailure(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 	encoded := url.PathEscape("foo")
 	upPath := "/loki/api/v1/detected_field/" + encoded + "/values"
 
@@ -353,7 +353,7 @@ func TestProxy_DetectedFieldValues_UpstreamFailure(t *testing.T) {
 }
 
 func TestProxy_ApiRoutes_Dispatch(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	// upstream presence isn’t needed; handler ignores result bodies.
 	s := mkUpstreamServer(t, map[string]http.HandlerFunc{
@@ -377,7 +377,7 @@ func TestProxy_ApiRoutes_Dispatch(t *testing.T) {
 }
 
 func TestProxy_AllBackendsFailWithError(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	errorBody := `{"status":"error","error":"parse error"}`
 
@@ -420,7 +420,7 @@ func TestProxy_AllBackendsFailWithError(t *testing.T) {
 }
 
 func TestProxy_AnyBackendFailure_ReturnsError(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	errorBody := "backend error from sg2"
 
@@ -447,7 +447,7 @@ func TestProxy_AnyBackendFailure_ReturnsError(t *testing.T) {
 }
 
 func TestProxy_UnreachableBackend_ReturnsConnectionError(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	// Use an invalid URL that will fail to connect
 	cfg := mkConfig("http://127.0.0.1:1") // Port 1 is unlikely to be listening
@@ -467,7 +467,7 @@ func TestProxy_UnreachableBackend_ReturnsConnectionError(t *testing.T) {
 }
 
 func TestProxy_NoHealthyUpstreams_Returns502(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	// Use an unreachable URL that will fail to connect
 	cfg := mkConfig("http://127.0.0.1:1") // Port 1 is unlikely to be listening
@@ -493,7 +493,7 @@ const streamResultBody = `{"status":"success","data":{"resultType":"streams","re
 // ignore_error: a failing optional group is excluded; the query still succeeds
 // with partial results and no warning is surfaced.
 func TestProxy_IgnoreError_PartialResultsNoWarning(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	s1 := mkUpstreamServer(t, map[string]http.HandlerFunc{
 		"/loki/api/v1/query_range": func(w http.ResponseWriter, _ *http.Request) {
@@ -525,7 +525,7 @@ func TestProxy_IgnoreError_PartialResultsNoWarning(t *testing.T) {
 // downgrade_error: a failing optional group is excluded but its error is
 // surfaced as a warning on the merged response.
 func TestProxy_DowngradeError_SurfacesWarning(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	s1 := mkUpstreamServer(t, map[string]http.HandlerFunc{
 		"/loki/api/v1/query_range": func(w http.ResponseWriter, _ *http.Request) {
@@ -560,7 +560,7 @@ func TestProxy_DowngradeError_SurfacesWarning(t *testing.T) {
 // When every contributing group is optional and all fail, forward the last
 // failure instead of returning a misleading empty success.
 func TestProxy_AllOptionalGroupsFail_ForwardsError(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	fail := func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
@@ -600,7 +600,7 @@ func TestRoundTrip_GzipDecompression(t *testing.T) {
 		}, nil
 	})
 
-	rt := &CustomRoundTripper{rt: inner, logger: log.NewNopLogger()}
+	rt := &CustomRoundTripper{rt: inner, logger: slog.New(slog.DiscardHandler)}
 	req := httptest.NewRequest(http.MethodGet, "/test", nil)
 	resp, err := rt.RoundTrip(req)
 	require.NoError(t, err)
@@ -613,7 +613,7 @@ func TestRoundTrip_GzipDecompression(t *testing.T) {
 
 func TestCreateHTTPClient_NoTLS(t *testing.T) {
 	sg := cfg.ServerGroup{Name: "loki1", URL: "http://localhost:3100"}
-	client, err := createHTTPClient(sg, log.NewNopLogger())
+	client, err := createHTTPClient(sg, slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
 	require.NotNil(t, client)
 }
@@ -622,7 +622,7 @@ func TestCreateHTTPClient_InsecureSkipVerify(t *testing.T) {
 	sg := cfg.ServerGroup{Name: "loki1", URL: "https://localhost:3100"}
 	sg.HTTPClientConfig.TLSConfig.InsecureSkipVerify = true
 
-	client, err := createHTTPClient(sg, log.NewNopLogger())
+	client, err := createHTTPClient(sg, slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
 	require.NotNil(t, client)
 }
@@ -631,7 +631,7 @@ func TestCreateHTTPClient_InvalidCAFile(t *testing.T) {
 	sg := cfg.ServerGroup{Name: "loki1", URL: "https://localhost:3100"}
 	sg.HTTPClientConfig.TLSConfig.CAFile = nonexistentCAFile
 
-	_, err := createHTTPClient(sg, log.NewNopLogger())
+	_, err := createHTTPClient(sg, slog.New(slog.DiscardHandler))
 	require.Error(t, err)
 }
 
@@ -640,12 +640,12 @@ func TestCreateHTTPClient_InvalidCertKeyPair(t *testing.T) {
 	sg.HTTPClientConfig.TLSConfig.CertFile = "/nonexistent/cert.pem"
 	sg.HTTPClientConfig.TLSConfig.KeyFile = "/nonexistent/key.pem"
 
-	_, err := createHTTPClient(sg, log.NewNopLogger())
+	_, err := createHTTPClient(sg, slog.New(slog.DiscardHandler))
 	require.Error(t, err)
 }
 
 func TestForwardFirstResponse_MultipleBackends(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	body1 := "first backend body"
 	body2 := "second backend body"
@@ -677,7 +677,7 @@ func TestForwardFirstResponse_MultipleBackends(t *testing.T) {
 }
 
 func TestForwardFirstResponse_NoResponses(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	results := make(chan *proxyresponse.BackendResponse)
 	close(results)
@@ -690,7 +690,7 @@ func TestForwardFirstResponse_NoResponses(t *testing.T) {
 }
 
 func TestFanoutRequest_RequestBodyReadError(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -716,7 +716,7 @@ func TestProxyHandler_HTTPClientCreationFailure(t *testing.T) {
 	// If a ServerGroup has an invalid CA file, createHTTPClient fails and the
 	// proxy refuses to build: New returns an error instead of serving with a
 	// silently skipped backend.
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	badCfg := &cfg.Config{
 		ServerGroups: []cfg.ServerGroup{
@@ -739,7 +739,7 @@ func TestProxyHandler_HTTPClientCreationFailure(t *testing.T) {
 }
 
 func TestProxy_ApplyConfig_SwapsBackends(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	oldBackend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -775,7 +775,7 @@ func TestProxy_ApplyConfig_SwapsBackends(t *testing.T) {
 }
 
 func TestProxy_ApplyConfig_InvalidKeepsOldConfig(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -799,7 +799,7 @@ func TestProxy_ApplyConfig_InvalidKeepsOldConfig(t *testing.T) {
 }
 
 func TestProxy_ApplyConfig_ConcurrentWithRequests(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -838,7 +838,7 @@ func TestRoundTrip_UpstreamError(t *testing.T) {
 		return nil, io.ErrUnexpectedEOF
 	})
 
-	rt := &CustomRoundTripper{rt: inner, logger: log.NewNopLogger()}
+	rt := &CustomRoundTripper{rt: inner, logger: slog.New(slog.DiscardHandler)}
 	req := httptest.NewRequest(http.MethodGet, "/test", nil)
 	resp, err := rt.RoundTrip(req)
 	require.Error(t, err)
@@ -855,7 +855,7 @@ func TestRoundTrip_GzipNewReaderError(t *testing.T) {
 		}, nil
 	})
 
-	rt := &CustomRoundTripper{rt: inner, logger: log.NewNopLogger()}
+	rt := &CustomRoundTripper{rt: inner, logger: slog.New(slog.DiscardHandler)}
 	req := httptest.NewRequest(http.MethodGet, "/test", nil)
 	resp, err := rt.RoundTrip(req)
 	require.Error(t, err)
@@ -869,7 +869,7 @@ func TestCreateHTTPClient_ConnectionPoolSettings(t *testing.T) {
 		Timeout: 5,
 	}
 
-	client, err := createHTTPClient(sg, log.NewNopLogger())
+	client, err := createHTTPClient(sg, slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
 	require.NotNil(t, client)
 
@@ -896,7 +896,7 @@ func TestCreateHTTPClient_ExplicitResponseHeaderTimeout(t *testing.T) {
 	}
 	sg.HTTPClientConfig.Transport.ResponseHeaderTimeout = 10 * time.Second
 
-	client, err := createHTTPClient(sg, log.NewNopLogger())
+	client, err := createHTTPClient(sg, slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
 
 	crt, ok := client.Transport.(*CustomRoundTripper)
@@ -911,8 +911,7 @@ func TestCreateHTTPClient_ExplicitResponseHeaderTimeout(t *testing.T) {
 func TestRoundTrip_NoMarshalWhenDebugDisabled(t *testing.T) {
 	// Create a logger that only allows error level (debug is filtered out)
 	var buf bytes.Buffer
-	logger := log.NewLogfmtLogger(&buf)
-	logger = level.NewFilter(logger, level.AllowError())
+	logger := slog.New(logging.NewHandler(cfg.LoggerConfig{Level: "error"}, &buf))
 
 	body := []byte(`{"status":"ok"}`)
 	inner := roundTripFunc(func(_ *http.Request) (*http.Response, error) {
@@ -939,8 +938,7 @@ func TestRoundTrip_NoMarshalWhenDebugDisabled(t *testing.T) {
 
 func TestRoundTrip_MarshalWhenDebugEnabled(t *testing.T) {
 	var buf bytes.Buffer
-	logger := log.NewLogfmtLogger(&buf)
-	logger = level.NewFilter(logger, level.AllowDebug())
+	logger := slog.New(logging.NewHandler(cfg.LoggerConfig{Level: "debug"}, &buf))
 
 	body := []byte(`{"status":"ok"}`)
 	inner := roundTripFunc(func(_ *http.Request) (*http.Response, error) {
@@ -969,8 +967,7 @@ func TestRoundTrip_MarshalWhenDebugEnabled(t *testing.T) {
 
 func TestFanout_NoHeaderLoggingWhenDebugOff(t *testing.T) {
 	var buf bytes.Buffer
-	logger := log.NewLogfmtLogger(&buf)
-	logger = level.NewFilter(logger, level.AllowInfo())
+	logger := slog.New(logging.NewHandler(cfg.LoggerConfig{Level: "info"}, &buf))
 
 	srv := mkUpstreamServer(t, map[string]http.HandlerFunc{
 		"/loki/api/v1/labels": func(w http.ResponseWriter, _ *http.Request) {
@@ -994,8 +991,7 @@ func TestFanout_NoHeaderLoggingWhenDebugOff(t *testing.T) {
 
 func TestFanout_HeaderLoggingRedactsSensitiveValues(t *testing.T) {
 	var buf bytes.Buffer
-	logger := log.NewLogfmtLogger(&buf)
-	logger = level.NewFilter(logger, level.AllowDebug())
+	logger := slog.New(logging.NewHandler(cfg.LoggerConfig{Level: "debug"}, &buf))
 
 	srv := mkUpstreamServer(t, map[string]http.HandlerFunc{
 		"/loki/api/v1/labels": func(w http.ResponseWriter, _ *http.Request) {
@@ -1041,7 +1037,7 @@ func TestMetricPathLabel_UsesRoutePattern(t *testing.T) {
 
 	rr := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/loki/api/v1/label/namespace/values", nil)
-	mustMux(t, log.NewNopLogger(), mkConfig(srv.URL)).ServeHTTP(rr, req)
+	mustMux(t, slog.New(slog.DiscardHandler), mkConfig(srv.URL)).ServeHTTP(rr, req)
 	require.Equal(t, http.StatusOK, rr.Code)
 
 	// Collect metrics and extract the "path" attribute from lokxy_request_count_total.

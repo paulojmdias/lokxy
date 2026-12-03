@@ -3,18 +3,18 @@ package handler
 import (
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
-	"github.com/go-kit/log"
 	"github.com/stretchr/testify/require"
 
 	"github.com/paulojmdias/lokxy/pkg/proxy/proxyresponse"
 )
 
 func TestHandleLokiPatterns_SingleResponse(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	body := `{
 		"status":"success",
@@ -51,7 +51,7 @@ func TestHandleLokiPatterns_SingleResponse(t *testing.T) {
 }
 
 func TestHandleLokiPatterns_MergeAcrossBackends(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	responses := []string{
 		`{
@@ -108,7 +108,7 @@ func TestHandleLokiPatterns_MergeAcrossBackends(t *testing.T) {
 }
 
 func TestHandleLokiPatterns_Empty(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	res := `{"status":"success","data":[]}`
 	results := make(chan *proxyresponse.BackendResponse, 1)
@@ -126,7 +126,7 @@ func TestHandleLokiPatterns_Empty(t *testing.T) {
 }
 
 func TestHandleLokiPatterns_InvalidJSON(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	results := make(chan *proxyresponse.BackendResponse, 1)
 	rec := httptest.NewRecorder()
@@ -145,7 +145,7 @@ func TestHandleLokiPatterns_InvalidJSON(t *testing.T) {
 }
 
 func TestHandleLokiPatterns_ResponseReaderError(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	results := make(chan *proxyresponse.BackendResponse, 1)
 	results <- wrapResponse(&http.Response{
@@ -163,7 +163,7 @@ func TestHandleLokiPatterns_ResponseReaderError(t *testing.T) {
 }
 
 func TestHandleLokiPatterns_NilResponse(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	results := make(chan *proxyresponse.BackendResponse, 1)
 	results <- &proxyresponse.BackendResponse{Response: nil, BackendName: "loki1"}

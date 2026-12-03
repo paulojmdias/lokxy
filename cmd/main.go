@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -14,8 +15,6 @@ import (
 	"syscall"
 	"time"
 
-	kitlog "github.com/go-kit/log"
-	"github.com/go-kit/log/level"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/paulojmdias/lokxy/pkg/config"
@@ -65,7 +64,7 @@ func main() {
 
 	// Run lokxy
 	if err := run(ctx, logger, cfg, opts); err != nil {
-		level.Error(logger).Log("msg", "Failed to run", "err", err)
+		logger.Error("Failed to run", "err", err)
 		os.Exit(1)
 	}
 }
@@ -78,7 +77,7 @@ type reloader struct {
 	mu      sync.Mutex
 	path    string
 	proxy   *proxy.Proxy
-	logger  kitlog.Logger
+	logger  *slog.Logger
 	logging config.LoggerConfig // last-seen logging config; changing it requires a restart
 }
 
@@ -91,23 +90,23 @@ func (r *reloader) Reload(ctx context.Context) error {
 		err = r.proxy.ApplyConfig(newCfg)
 	}
 	if err != nil {
-		level.Error(r.logger).Log("msg", "Failed to reload configuration, keeping previous configuration", "path", r.path, "err", err)
+		r.logger.Error("Failed to reload configuration, keeping previous configuration", "path", r.path, "err", err)
 		metrics.RecordConfigReload(ctx, false)
 		return err
 	}
 
 	if newCfg.Logging != r.logging {
-		level.Warn(r.logger).Log("msg", "Logging configuration changed on reload; logging changes require a restart to take effect")
+		r.logger.Warn("Logging configuration changed on reload; logging changes require a restart to take effect")
 		r.logging = newCfg.Logging
 	}
 	metrics.RecordConfigReload(ctx, true)
-	level.Info(r.logger).Log("msg", "Configuration reloaded", "path", r.path)
+	r.logger.Info("Configuration reloaded", "path", r.path)
 	return nil
 }
 
-func run(ctx context.Context, logger kitlog.Logger, cfg *config.Config, opts runOptions) error {
+func run(ctx context.Context, logger *slog.Logger, cfg *config.Config, opts runOptions) error {
 	// Startup log
-	level.Info(logger).Log("msg", "Starting lokxy", "version", Version, "revision", Revision)
+	logger.Info("Starting lokxy", "version", Version, "revision", Revision)
 
 	// Listen addrs
 	var lc net.ListenConfig
@@ -117,7 +116,7 @@ func run(ctx context.Context, logger kitlog.Logger, cfg *config.Config, opts run
 	}
 	defer func() {
 		if err := metricsLn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
-			level.Error(logger).Log("msg", "Failed to stop metrics listener", "err", err)
+			logger.Error("Failed to stop metrics listener", "err", err)
 		}
 	}()
 
@@ -127,7 +126,7 @@ func run(ctx context.Context, logger kitlog.Logger, cfg *config.Config, opts run
 	}
 	defer func() {
 		if err := proxyLn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
-			level.Error(logger).Log("msg", "Failed to stop proxy listener", "err", err)
+			logger.Error("Failed to stop proxy listener", "err", err)
 		}
 	}()
 
@@ -142,12 +141,19 @@ func run(ctx context.Context, logger kitlog.Logger, cfg *config.Config, opts run
 		shutdownErr := meterProvider.Shutdown(ctx)
 		return fmt.Errorf("failed to initialize tracer: %w (meter shutdown error: %v)", err, shutdownErr)
 	}
+	// Initialize the OpenTelemetry logger provider so log records are exported
+	// alongside traces. The slog logger already bridges to the global provider.
+	loggerProvider, err := logging.InitLoggerProvider(ctx)
+	if err != nil {
+		shutdownErr := errors.Join(tracerProvider.Shutdown(ctx), meterProvider.Shutdown(ctx))
+		return fmt.Errorf("failed to initialize logger provider: %w (shutdown error: %v)", err, shutdownErr)
+	}
 
 	// Build the proxy. This fails fast on an invalid client configuration,
 	// e.g. an unreadable TLS certificate file.
 	p, err := proxy.New(logger, cfg)
 	if err != nil {
-		shutdownErr := meterProvider.Shutdown(ctx)
+		shutdownErr := errors.Join(loggerProvider.Shutdown(ctx), tracerProvider.Shutdown(ctx), meterProvider.Shutdown(ctx))
 		if shutdownErr != nil {
 			err = fmt.Errorf("%w (meter shutdown error: %v)", err, shutdownErr)
 		}
@@ -168,9 +174,9 @@ func run(ctx context.Context, logger kitlog.Logger, cfg *config.Config, opts run
 
 	// Start the metrics server
 	eg.Go(func() error {
-		level.Info(logger).Log("msg", "Serving Prometheus metrics", "addr", metricsLn.Addr())
+		logger.Info("Serving Prometheus metrics", "addr", metricsLn.Addr().String())
 		if err := metricsServer.Serve(metricsLn); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			level.Error(logger).Log("msg", "Serving Prometheus metrics failed", "err", err)
+			logger.Error("Serving Prometheus metrics failed", "err", err)
 			return err
 		}
 		return nil
@@ -184,7 +190,7 @@ func run(ctx context.Context, logger kitlog.Logger, cfg *config.Config, opts run
 		for {
 			select {
 			case <-hup:
-				level.Info(logger).Log("msg", "Received SIGHUP, reloading configuration")
+				logger.Info("Received SIGHUP, reloading configuration")
 				_ = rl.Reload(ctx) // errors are logged and the previous config stays active
 			case <-ctx.Done():
 				return nil
@@ -207,9 +213,9 @@ func run(ctx context.Context, logger kitlog.Logger, cfg *config.Config, opts run
 
 	// Start the proxy HTTP server
 	eg.Go(func() error {
-		level.Info(logger).Log("msg", "Listening", "addr", proxyLn.Addr())
+		logger.Info("Listening", "addr", proxyLn.Addr().String())
 		if err := proxyServer.Serve(proxyLn); !errors.Is(err, http.ErrServerClosed) {
-			level.Error(logger).Log("msg", "Serving lokxy failed", "err", err)
+			logger.Error("Serving lokxy failed", "err", err)
 			return err
 		}
 		return nil
@@ -217,11 +223,11 @@ func run(ctx context.Context, logger kitlog.Logger, cfg *config.Config, opts run
 
 	// Set the application as ready
 	config.SetReady(true)
-	level.Info(logger).Log("msg", "Application is now ready to serve traffic")
+	logger.Info("Application is now ready to serve traffic")
 
 	// Serve and wait for context cancellation
 	<-ctx.Done()
-	level.Info(logger).Log("msg", "Server is starting to exit...")
+	logger.Info("Server is starting to exit...")
 
 	// Shutdown
 	config.SetReady(false)
@@ -231,26 +237,31 @@ func run(ctx context.Context, logger kitlog.Logger, cfg *config.Config, opts run
 	defer cancel()
 
 	if err := proxyServer.Shutdown(shutdownCtx); err != nil {
-		level.Error(logger).Log("msg", "Proxy server forced to shutdown", "err", err)
+		logger.Error("Proxy server forced to shutdown", "err", err)
 	}
 
 	if err := metricsServer.Shutdown(shutdownCtx); err != nil {
-		level.Error(logger).Log("msg", "Metrics server forced to shutdown", "err", err)
+		logger.Error("Metrics server forced to shutdown", "err", err)
 	}
 
 	if err := eg.Wait(); err != nil && !errors.Is(err, context.Canceled) {
-		level.Error(logger).Log("msg", "Error during the shutdown", "err", err)
+		logger.Error("Error during the shutdown", "err", err)
 	}
 
 	// Shutdown OTEL related services
 	if err := tracerProvider.Shutdown(shutdownCtx); err != nil && !errors.Is(err, context.Canceled) {
-		level.Error(logger).Log("msg", "Failed to shutdown tracer provider", "err", err)
+		logger.Error("Failed to shutdown tracer provider", "err", err)
 	}
 
 	if err := meterProvider.Shutdown(shutdownCtx); err != nil && !errors.Is(err, context.Canceled) {
-		level.Error(logger).Log("msg", "Failed to shutdown meter provider", "err", err)
+		logger.Error("Failed to shutdown meter provider", "err", err)
 	}
 
-	level.Info(logger).Log("msg", "Server exited")
+	logger.Info("Server exited")
+
+	// Flush the logger provider last so the shutdown messages above are exported.
+	if err := loggerProvider.Shutdown(shutdownCtx); err != nil && !errors.Is(err, context.Canceled) {
+		logger.Error("Failed to shutdown logger provider", "err", err)
+	}
 	return nil
 }

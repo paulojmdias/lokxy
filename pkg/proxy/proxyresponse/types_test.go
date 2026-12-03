@@ -3,16 +3,16 @@ package proxyresponse
 import (
 	"errors"
 	"io"
+	"log/slog"
 	"net/http/httptest"
 	"testing"
 
-	"github.com/go-kit/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 func TestForwardBackendError(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 	w := httptest.NewRecorder()
 
 	ForwardBackendError(w, "loki1", 503, []byte("upstream unavailable"), logger)
@@ -28,7 +28,7 @@ func TestForwardBackendError(t *testing.T) {
 }
 
 func TestForwardConnectionError(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 	w := httptest.NewRecorder()
 
 	backendErr := &BackendError{

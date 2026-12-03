@@ -3,18 +3,18 @@ package handler
 import (
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
-	"github.com/go-kit/log"
 	"github.com/stretchr/testify/require"
 
 	"github.com/paulojmdias/lokxy/pkg/proxy/proxyresponse"
 )
 
 func TestHandleLokiDetectedLabels(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	tests := []struct {
 		name           string
@@ -88,7 +88,7 @@ func TestHandleLokiDetectedLabels(t *testing.T) {
 }
 
 func TestHandleLokiDetectedLabelsWithMerging(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	responses := []string{
 		`{ "detectedLabels": [ { "label": "job", "cardinality": 2 } ] }`,
@@ -116,7 +116,7 @@ func TestHandleLokiDetectedLabelsWithMerging(t *testing.T) {
 }
 
 func TestHandleLokiDetectedLabelsWithInvalidJSON(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	results := make(chan *proxyresponse.BackendResponse, 1)
 	rec := httptest.NewRecorder()
@@ -134,7 +134,7 @@ func TestHandleLokiDetectedLabelsWithInvalidJSON(t *testing.T) {
 }
 
 func TestHandleLokiDetectedLabelsResponseReaderError(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	results := make(chan *proxyresponse.BackendResponse, 1)
 	resp := &http.Response{
@@ -154,7 +154,7 @@ func TestHandleLokiDetectedLabelsResponseReaderError(t *testing.T) {
 }
 
 func TestHandleLokiDetectedLabels_NilResponse(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	results := make(chan *proxyresponse.BackendResponse, 1)
 	results <- &proxyresponse.BackendResponse{Response: nil, BackendName: "loki1"}

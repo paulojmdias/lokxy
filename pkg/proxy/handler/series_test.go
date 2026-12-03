@@ -3,18 +3,18 @@ package handler
 import (
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
-	"github.com/go-kit/log"
 	"github.com/stretchr/testify/require"
 
 	"github.com/paulojmdias/lokxy/pkg/proxy/proxyresponse"
 )
 
 func TestHandleLokiSeries_SingleResponse(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	body := `{
 		"status": "success",
@@ -43,7 +43,7 @@ func TestHandleLokiSeries_SingleResponse(t *testing.T) {
 }
 
 func TestHandleLokiSeries_MultipleResponses(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	responses := []string{
 		`{
@@ -91,7 +91,7 @@ func TestHandleLokiSeries_MultipleResponses(t *testing.T) {
 }
 
 func TestHandleLokiSeries_EmptyResponse(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	body := `{"status": "success", "data": []}`
 
@@ -115,7 +115,7 @@ func TestHandleLokiSeries_EmptyResponse(t *testing.T) {
 }
 
 func TestHandleLokiSeries_InvalidJSON(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	results := make(chan *proxyresponse.BackendResponse, 1)
 	rec := httptest.NewRecorder()
@@ -138,7 +138,7 @@ func TestHandleLokiSeries_InvalidJSON(t *testing.T) {
 }
 
 func TestHandleLokiSeries_ResponseReaderError(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	results := make(chan *proxyresponse.BackendResponse, 1)
 	results <- wrapResponse(&http.Response{
@@ -162,7 +162,7 @@ func TestHandleLokiSeries_ResponseReaderError(t *testing.T) {
 }
 
 func TestHandleLokiSeries_PartialFailure(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	results := make(chan *proxyresponse.BackendResponse, 3)
 
@@ -198,7 +198,7 @@ func TestHandleLokiSeries_PartialFailure(t *testing.T) {
 }
 
 func TestHandleLokiSeries_DuplicateSeriesAcrossBackends(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	// Multiple backends can return duplicate series - should keep all
 	responses := []string{
@@ -230,7 +230,7 @@ func TestHandleLokiSeries_DuplicateSeriesAcrossBackends(t *testing.T) {
 }
 
 func TestHandleLokiSeries_ComplexLabels(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	body := `{
 		"status": "success",
@@ -278,7 +278,7 @@ func TestHandleLokiSeries_ComplexLabels(t *testing.T) {
 }
 
 func TestHandleLokiSeries_EmptyData(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	// Empty but valid JSON series response — exercises the zero-result path.
 	results := make(chan *proxyresponse.BackendResponse, 1)

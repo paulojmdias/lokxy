@@ -4,12 +4,11 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"time"
 
-	"github.com/go-kit/log"
-	"github.com/go-kit/log/level"
 	"go.opentelemetry.io/contrib/exporters/autoexport"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/codes"
@@ -74,7 +73,7 @@ func InjectTraceToHTTPRequest(ctx context.Context, r *http.Request) {
 	propagator.Inject(ctx, propagation.HeaderCarrier(r.Header))
 }
 
-func HTTPTracesHandler(logger log.Logger) func(http.Handler) http.Handler {
+func HTTPTracesHandler(logger *slog.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			start := time.Now()
@@ -116,8 +115,7 @@ func HTTPTracesHandler(logger log.Logger) func(http.Handler) http.Handler {
 				span.SetStatus(codes.Ok, "Request completed successfully")
 			}
 
-			level.Info(logger).Log(
-				"msg", "Request completed",
+			logger.InfoContext(ctx, "Request completed",
 				"method", r.Method,
 				"path", route,
 				"status", wrappedWriter.statusCode,

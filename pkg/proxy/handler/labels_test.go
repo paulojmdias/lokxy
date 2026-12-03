@@ -3,18 +3,18 @@ package handler
 import (
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
-	"github.com/go-kit/log"
 	"github.com/stretchr/testify/require"
 
 	"github.com/paulojmdias/lokxy/pkg/proxy/proxyresponse"
 )
 
 func TestHandleLokiLabels_SingleResponse(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	body := `{
 		"status": "success",
@@ -40,7 +40,7 @@ func TestHandleLokiLabels_SingleResponse(t *testing.T) {
 }
 
 func TestHandleLokiLabels_MultipleResponses(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	responses := []string{
 		`{"status": "success", "data": ["app", "environment", "instance"]}`,
@@ -81,7 +81,7 @@ func TestHandleLokiLabels_MultipleResponses(t *testing.T) {
 }
 
 func TestHandleLokiLabels_EmptyResponse(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	body := `{"status": "success", "data": []}`
 
@@ -104,7 +104,7 @@ func TestHandleLokiLabels_EmptyResponse(t *testing.T) {
 }
 
 func TestHandleLokiLabels_InvalidJSON(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	results := make(chan *proxyresponse.BackendResponse, 1)
 	rec := httptest.NewRecorder()
@@ -126,7 +126,7 @@ func TestHandleLokiLabels_InvalidJSON(t *testing.T) {
 }
 
 func TestHandleLokiLabels_ResponseReaderError(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	results := make(chan *proxyresponse.BackendResponse, 1)
 	results <- wrapResponse(&http.Response{
@@ -149,7 +149,7 @@ func TestHandleLokiLabels_ResponseReaderError(t *testing.T) {
 }
 
 func TestHandleLokiLabels_DuplicateLabelsAcrossBackends(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	// All backends return same labels - should deduplicate
 	responses := []string{
@@ -183,7 +183,7 @@ func TestHandleLokiLabels_DuplicateLabelsAcrossBackends(t *testing.T) {
 }
 
 func TestHandleLokiLabels_PartialFailure(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	results := make(chan *proxyresponse.BackendResponse, 3)
 

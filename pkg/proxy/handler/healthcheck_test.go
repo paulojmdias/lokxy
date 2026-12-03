@@ -2,12 +2,12 @@ package handler
 
 import (
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
-	"github.com/go-kit/log"
 	"github.com/stretchr/testify/require"
 )
 
@@ -59,7 +59,7 @@ func TestIsGrafanaHealthCheck(t *testing.T) {
 }
 
 func TestWriteGrafanaHealthCheckResponse(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	t.Run("with health check time parameter (nanoseconds)", func(t *testing.T) {
 		// Grafana health check sends time=4000000000 which is

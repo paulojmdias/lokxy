@@ -2,10 +2,8 @@ package proxy
 
 import (
 	"fmt"
+	"log/slog"
 	"net/http"
-
-	"github.com/go-kit/log"
-	"github.com/go-kit/log/level"
 
 	"github.com/paulojmdias/lokxy/pkg/config"
 )
@@ -16,14 +14,14 @@ import (
 // reload is invoked by the /-/reload endpoint to re-read and apply the
 // configuration; it is only reachable when enableLifecycle is true
 // (mirroring Prometheus' --web.enable-lifecycle behavior).
-func NewServeMux(logger log.Logger, p *Proxy, reload func() error, enableLifecycle bool) *http.ServeMux {
+func NewServeMux(logger *slog.Logger, p *Proxy, reload func() error, enableLifecycle bool) *http.ServeMux {
 	proxyMux := http.NewServeMux()
 
 	// Liveness probe endpoint
 	proxyMux.HandleFunc("/healthy", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		if _, err := w.Write([]byte("OK")); err != nil {
-			level.Error(logger).Log("msg", "Failed to write response in /healthy handler", "err", err)
+			logger.Error("Failed to write response in /healthy handler", "err", err)
 		}
 	})
 
@@ -37,7 +35,7 @@ func NewServeMux(logger log.Logger, p *Proxy, reload func() error, enableLifecyc
 		}
 		w.WriteHeader(status)
 		if _, err := w.Write(msg); err != nil {
-			level.Error(logger).Log("msg", "Failed to write response in /ready handler", "err", err)
+			logger.Error("Failed to write response in /ready handler", "err", err)
 		}
 	})
 
@@ -59,7 +57,7 @@ func NewServeMux(logger log.Logger, p *Proxy, reload func() error, enableLifecyc
 			return
 		}
 		if _, err := w.Write([]byte("config reloaded")); err != nil {
-			level.Error(logger).Log("msg", "Failed to write response in /-/reload handler", "err", err)
+			logger.Error("Failed to write response in /-/reload handler", "err", err)
 		}
 	})
 

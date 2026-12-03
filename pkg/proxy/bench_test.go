@@ -3,12 +3,11 @@ package proxy
 import (
 	"bytes"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"testing"
-
-	"github.com/go-kit/log"
 )
 
 // Realistic response bodies for upstream httptest servers.
@@ -48,7 +47,7 @@ func mkUpstreamServerB(b *testing.B, routes map[string]http.HandlerFunc) *httpte
 // resets the timer, then drives ServeHTTP in a loop.
 func benchmarkFanOut(b *testing.B, n int, path, respBody string) {
 	b.Helper()
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	urls := make([]string, n)
 	for i := range n {
@@ -113,7 +112,7 @@ func BenchmarkCustomRoundTripper_PlainBody(b *testing.B) {
 			Body:       io.NopCloser(bytes.NewReader(body)),
 		}, nil
 	})
-	rt := &CustomRoundTripper{rt: inner, logger: log.NewNopLogger()}
+	rt := &CustomRoundTripper{rt: inner, logger: slog.New(slog.DiscardHandler)}
 	req := httptest.NewRequest(http.MethodGet, "/loki/api/v1/labels", nil)
 
 	b.ReportAllocs()
@@ -139,7 +138,7 @@ func BenchmarkCustomRoundTripper_GzipBody(b *testing.B) {
 			Body:       io.NopCloser(bytes.NewReader(gzBytes)),
 		}, nil
 	})
-	rt := &CustomRoundTripper{rt: inner, logger: log.NewNopLogger()}
+	rt := &CustomRoundTripper{rt: inner, logger: slog.New(slog.DiscardHandler)}
 	req := httptest.NewRequest(http.MethodGet, "/loki/api/v1/labels", nil)
 
 	b.ReportAllocs()

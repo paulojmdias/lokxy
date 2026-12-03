@@ -4,11 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"sort"
 
-	"github.com/go-kit/log"
-	"github.com/go-kit/log/level"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/metric"
@@ -111,7 +110,7 @@ func addDetectedField(merged map[string]*fieldAgg, label, typ string, cardinalit
 
 // HandleLokiDetectedFields aggregates detected fields from multiple Loki instances.
 // Accepts both "fields" and "detectedFields" input envelopes and emits the "fields" envelope.
-func HandleLokiDetectedFields(ctx context.Context, w http.ResponseWriter, results <-chan *proxyresponse.BackendResponse, _ []string, logger log.Logger) {
+func HandleLokiDetectedFields(ctx context.Context, w http.ResponseWriter, results <-chan *proxyresponse.BackendResponse, _ []string, logger *slog.Logger) {
 	ctx, span := traces.CreateSpan(ctx, "handle_detected_fields")
 	defer span.End()
 
@@ -133,7 +132,7 @@ func HandleLokiDetectedFields(ctx context.Context, w http.ResponseWriter, result
 				))
 			}
 			errSpan.End()
-			level.Warn(logger).Log("msg", "nil response/body for detected_fields")
+			logger.Warn("nil response/body for detected_fields")
 			continue
 		}
 
@@ -151,10 +150,10 @@ func HandleLokiDetectedFields(ctx context.Context, w http.ResponseWriter, result
 				))
 			}
 			errSpan.End()
-			level.Error(logger).Log("msg", "failed to read detected_fields body", "err", err)
+			logger.Error("failed to read detected_fields body", "err", err)
 			continue
 		}
-		level.Debug(logger).Log("msg", "received detected_fields body", "body", string(body))
+		logger.Debug("received detected_fields body", "body", string(body))
 
 		// Try variant A first
 		var a detectedFieldsInA
@@ -209,14 +208,14 @@ func HandleLokiDetectedFields(ctx context.Context, w http.ResponseWriter, result
 	if err := json.NewEncoder(w).Encode(resp); err != nil {
 		encSpan.RecordError(err)
 		encSpan.SetStatus(codes.Error, "failed to encode detected_fields response")
-		level.Error(logger).Log("msg", "failed to encode detected_fields response", "err", err)
+		logger.Error("failed to encode detected_fields response", "err", err)
 	}
 	encSpan.End()
 }
 
 // HandleLokiDetectedFieldValues aggregates values for a given detected field.
 // Accepts upstream envelopes using either "field" or "label" as the name key.
-func HandleLokiDetectedFieldValues(ctx context.Context, w http.ResponseWriter, results <-chan *proxyresponse.BackendResponse, fieldName string, logger log.Logger) {
+func HandleLokiDetectedFieldValues(ctx context.Context, w http.ResponseWriter, results <-chan *proxyresponse.BackendResponse, fieldName string, logger *slog.Logger) {
 	ctx, span := traces.CreateSpan(ctx, "handle_detected_field_values")
 	defer span.End()
 
@@ -236,7 +235,7 @@ func HandleLokiDetectedFieldValues(ctx context.Context, w http.ResponseWriter, r
 				))
 			}
 			errSpan.End()
-			level.Warn(logger).Log("msg", "nil response/body for detected_field values")
+			logger.Warn("nil response/body for detected_field values")
 			continue
 		}
 
@@ -254,10 +253,10 @@ func HandleLokiDetectedFieldValues(ctx context.Context, w http.ResponseWriter, r
 				))
 			}
 			errSpan.End()
-			level.Error(logger).Log("msg", "failed to read detected_field values body", "err", err)
+			logger.Error("failed to read detected_field values body", "err", err)
 			continue
 		}
-		level.Debug(logger).Log("msg", "received detected_field values body", "body", string(body))
+		logger.Debug("received detected_field values body", "body", string(body))
 
 		var in detectedFieldValuesIn
 		if err := json.Unmarshal(body, &in); err != nil {
@@ -272,7 +271,7 @@ func HandleLokiDetectedFieldValues(ctx context.Context, w http.ResponseWriter, r
 				))
 			}
 			errSpan.End()
-			level.Error(logger).Log("msg", "failed to unmarshal detected_field values", "err", err)
+			logger.Error("failed to unmarshal detected_field values", "err", err)
 			continue
 		}
 
@@ -296,7 +295,7 @@ func HandleLokiDetectedFieldValues(ctx context.Context, w http.ResponseWriter, r
 	if err := json.NewEncoder(w).Encode(resp); err != nil {
 		encSpan.RecordError(err)
 		encSpan.SetStatus(codes.Error, "failed to encode detected_field values response")
-		level.Error(logger).Log("msg", "failed to encode detected_field values response", "err", err)
+		logger.Error("failed to encode detected_field values response", "err", err)
 	}
 	encSpan.End()
 }

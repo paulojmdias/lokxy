@@ -231,7 +231,17 @@ server_groups:
     downgrade_error: true  # Optional: failures become warnings on the response.
 ```
 
-### Tracing Configuration
+### Observability: Traces, Metrics and Logs
+
+lokxy is instrumented with OpenTelemetry for all three signals. Metrics are exposed in Prometheus format on the metrics port, while traces and logs are exported over OTLP using the standard `OTEL_*` environment variables described below.
+
+#### Logs
+
+Application logs are written through the Go `log/slog` API. Every record is always printed to stdout in the configured `logging.format` (`json` or `logfmt`) and, in addition, exported through the OpenTelemetry logs pipeline so a collector can forward them to Loki or any OTLP-capable backend. Records that carry a request context include the active `trace_id` and `span_id`, which links a log line to its trace.
+
+The log exporter is selected with `OTEL_LOGS_EXPORTER`: `otlp` (default), `console` to print OTLP-shaped JSON records to stdout, or `none` to keep stdout logging only. Transport settings are shared with traces (`OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_PROTOCOL`, `OTEL_EXPORTER_OTLP_HEADERS`), and `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` overrides the destination for logs alone. The `logging.level` setting applies to both stdout and OTLP output.
+
+#### Traces
 
 The application includes tracing instrumentation using OpenTelemetry. To collect traces, deploy an OpenTelemetry Collector or compatible tracing backend such as Jaeger, Grafana Tempo, or Zipkin.
 

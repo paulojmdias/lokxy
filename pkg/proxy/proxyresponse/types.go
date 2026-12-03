@@ -2,10 +2,8 @@ package proxyresponse
 
 import (
 	"fmt"
+	"log/slog"
 	"net/http"
-
-	"github.com/go-kit/log"
-	"github.com/go-kit/log/level"
 )
 
 // BackendResponse wraps an HTTP response with metadata about the backend
@@ -40,9 +38,8 @@ func (b *BackendError) Unwrap() error {
 }
 
 // ForwardBackendError sends a simple error response: {backend}: {error}
-func ForwardBackendError(w http.ResponseWriter, backendName string, statusCode int, bodyBytes []byte, logger log.Logger) {
-	level.Error(logger).Log(
-		"msg", "Forwarding backend error to client",
+func ForwardBackendError(w http.ResponseWriter, backendName string, statusCode int, bodyBytes []byte, logger *slog.Logger) {
+	logger.Error("Forwarding backend error to client",
 		"backend", backendName,
 		"status", statusCode,
 	)
@@ -53,15 +50,14 @@ func ForwardBackendError(w http.ResponseWriter, backendName string, statusCode i
 
 	errorMessage := fmt.Sprintf("%s: %s", backendName, string(bodyBytes))
 	if _, err := w.Write([]byte(errorMessage)); err != nil {
-		level.Error(logger).Log("msg", "Failed to write error response", "err", err)
+		logger.Error("Failed to write error response", "err", err)
 	}
 }
 
 // ForwardConnectionError sends a connection error response: {backend}: {error}
 // Uses 502 Bad Gateway to indicate the backend was unreachable
-func ForwardConnectionError(w http.ResponseWriter, backendErr *BackendError, logger log.Logger) {
-	level.Error(logger).Log(
-		"msg", "Forwarding connection error to client",
+func ForwardConnectionError(w http.ResponseWriter, backendErr *BackendError, logger *slog.Logger) {
+	logger.Error("Forwarding connection error to client",
 		"backend", backendErr.BackendName,
 		"err", backendErr.Err,
 	)
@@ -72,6 +68,6 @@ func ForwardConnectionError(w http.ResponseWriter, backendErr *BackendError, log
 
 	errorMessage := fmt.Sprintf("%s: %s", backendErr.BackendName, backendErr.Err.Error())
 	if _, err := w.Write([]byte(errorMessage)); err != nil {
-		level.Error(logger).Log("msg", "Failed to write error response", "err", err)
+		logger.Error("Failed to write error response", "err", err)
 	}
 }

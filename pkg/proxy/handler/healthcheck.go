@@ -2,12 +2,11 @@ package handler
 
 import (
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"time"
 
-	"github.com/go-kit/log"
-	"github.com/go-kit/log/level"
 	"github.com/grafana/loki/v3/pkg/logqlmodel/stats"
 )
 
@@ -38,7 +37,7 @@ func IsGrafanaHealthCheck(r *http.Request) bool {
 // 4000000000 (i.e. time.Unix(4,0).UnixNano()).  We convert nanoseconds to
 // seconds because Loki returns Prometheus-style timestamps (seconds as a
 // JSON number).
-func WriteGrafanaHealthCheckResponse(w http.ResponseWriter, r *http.Request, logger log.Logger) {
+func WriteGrafanaHealthCheckResponse(w http.ResponseWriter, r *http.Request, logger *slog.Logger) {
 	// Default: current time in seconds (Prometheus convention).
 	timestamp := float64(time.Now().Unix())
 	if t := r.URL.Query().Get("time"); t != "" {
@@ -64,6 +63,6 @@ func WriteGrafanaHealthCheckResponse(w http.ResponseWriter, r *http.Request, log
 
 	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(response); err != nil {
-		level.Error(logger).Log("msg", "Failed to encode health check response", "err", err)
+		logger.Error("Failed to encode health check response", "err", err)
 	}
 }

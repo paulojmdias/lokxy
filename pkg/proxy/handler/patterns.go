@@ -4,12 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"slices"
 	"sort"
 
-	"github.com/go-kit/log"
-	"github.com/go-kit/log/level"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/metric"
@@ -32,7 +31,7 @@ type LokiPatternsResponse struct {
 }
 
 // HandleLokiPatterns aggregates /patterns responses from multiple Loki instances.
-func HandleLokiPatterns(ctx context.Context, w http.ResponseWriter, results <-chan *proxyresponse.BackendResponse, _ []string, logger log.Logger) {
+func HandleLokiPatterns(ctx context.Context, w http.ResponseWriter, results <-chan *proxyresponse.BackendResponse, _ []string, logger *slog.Logger) {
 	ctx, span := traces.CreateSpan(ctx, "handle_patterns")
 	defer span.End()
 
@@ -55,7 +54,7 @@ func HandleLokiPatterns(ctx context.Context, w http.ResponseWriter, results <-ch
 				))
 			}
 
-			level.Warn(logger).Log("msg", "nil response or body received for patterns")
+			logger.Warn("nil response or body received for patterns")
 			continue
 		}
 
@@ -77,11 +76,11 @@ func HandleLokiPatterns(ctx context.Context, w http.ResponseWriter, results <-ch
 					))
 				}
 
-				level.Error(logger).Log("msg", "failed to read patterns response body", "err", err)
+				logger.Error("failed to read patterns response body", "err", err)
 				return
 			}
 
-			level.Debug(logger).Log("msg", "received body for patterns", "body", string(body))
+			logger.Debug("received body for patterns", "body", string(body))
 
 			var patternsResp LokiPatternsResponse
 			if err := json.Unmarshal(body, &patternsResp); err != nil {
@@ -98,7 +97,7 @@ func HandleLokiPatterns(ctx context.Context, w http.ResponseWriter, results <-ch
 					))
 				}
 
-				level.Error(logger).Log("msg", "failed to unmarshal patterns response", "err", err)
+				logger.Error("failed to unmarshal patterns response", "err", err)
 				return
 			}
 
@@ -154,7 +153,7 @@ func HandleLokiPatterns(ctx context.Context, w http.ResponseWriter, results <-ch
 	if err := json.NewEncoder(w).Encode(final); err != nil {
 		encSpan.RecordError(err)
 		encSpan.SetStatus(codes.Error, "failed to encode final patterns response")
-		level.Error(logger).Log("msg", "failed to encode final patterns response", "err", err)
+		logger.Error("failed to encode final patterns response", "err", err)
 	}
 	encSpan.End()
 }

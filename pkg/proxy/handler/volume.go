@@ -4,13 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"sort"
 	"strconv"
 	"strings"
 
-	"github.com/go-kit/log"
-	"github.com/go-kit/log/level"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/metric"
@@ -46,7 +45,7 @@ type Volume struct {
 }
 
 // HandleLokiVolume aggregates volume data from multiple Loki instances
-func HandleLokiVolume(ctx context.Context, w http.ResponseWriter, results <-chan *proxyresponse.BackendResponse, _ []string, logger log.Logger) {
+func HandleLokiVolume(ctx context.Context, w http.ResponseWriter, results <-chan *proxyresponse.BackendResponse, _ []string, logger *slog.Logger) {
 	ctx, span := traces.CreateSpan(ctx, "handle_volume")
 	defer span.End()
 
@@ -67,7 +66,7 @@ func HandleLokiVolume(ctx context.Context, w http.ResponseWriter, results <-chan
 				))
 			}
 			errSpan.End()
-			level.Error(logger).Log("msg", "Nil upstream response/body for volume")
+			logger.Error("Nil upstream response/body for volume")
 			continue
 		}
 
@@ -85,11 +84,11 @@ func HandleLokiVolume(ctx context.Context, w http.ResponseWriter, results <-chan
 				))
 			}
 			errSpan.End()
-			level.Error(logger).Log("msg", "Failed to read response body", "err", err)
+			logger.Error("Failed to read response body", "err", err)
 			continue
 		}
 
-		level.Debug(logger).Log("msg", "Received body for volume", "body", string(bodyBytes))
+		logger.Debug("Received body for volume", "body", string(bodyBytes))
 
 		var volumeResponse VolumeResponse
 		if err := json.Unmarshal(bodyBytes, &volumeResponse); err != nil {
@@ -104,7 +103,7 @@ func HandleLokiVolume(ctx context.Context, w http.ResponseWriter, results <-chan
 				))
 			}
 			errSpan.End()
-			level.Error(logger).Log("msg", "Failed to unmarshal volume response", "err", err)
+			logger.Error("Failed to unmarshal volume response", "err", err)
 			continue
 		}
 
@@ -167,13 +166,13 @@ func HandleLokiVolume(ctx context.Context, w http.ResponseWriter, results <-chan
 	if err := json.NewEncoder(w).Encode(finalResponse); err != nil {
 		encSpan.RecordError(err)
 		encSpan.SetStatus(codes.Error, "Failed to encode final volume response")
-		level.Error(logger).Log("msg", "Failed to encode final volume response", "err", err)
+		logger.Error("Failed to encode final volume response", "err", err)
 	}
 	encSpan.End()
 }
 
 // HandleLokiVolumeRange handles the volume_range endpoint
-func HandleLokiVolumeRange(ctx context.Context, w http.ResponseWriter, results <-chan *proxyresponse.BackendResponse, _ []string, logger log.Logger) {
+func HandleLokiVolumeRange(ctx context.Context, w http.ResponseWriter, results <-chan *proxyresponse.BackendResponse, _ []string, logger *slog.Logger) {
 	ctx, span := traces.CreateSpan(ctx, "handle_volume_range")
 	defer span.End()
 
@@ -195,7 +194,7 @@ func HandleLokiVolumeRange(ctx context.Context, w http.ResponseWriter, results <
 				))
 			}
 			errSpan.End()
-			level.Error(logger).Log("msg", "Nil upstream response/body for volume_range")
+			logger.Error("Nil upstream response/body for volume_range")
 			continue
 		}
 
@@ -213,11 +212,11 @@ func HandleLokiVolumeRange(ctx context.Context, w http.ResponseWriter, results <
 				))
 			}
 			errSpan.End()
-			level.Error(logger).Log("msg", "Failed to read response body", "err", err)
+			logger.Error("Failed to read response body", "err", err)
 			continue
 		}
 
-		level.Debug(logger).Log("msg", "Received body for volume_range", "body", string(bodyBytes))
+		logger.Debug("Received body for volume_range", "body", string(bodyBytes))
 
 		var volumeResponse VolumeResponse
 		if err := json.Unmarshal(bodyBytes, &volumeResponse); err != nil {
@@ -232,7 +231,7 @@ func HandleLokiVolumeRange(ctx context.Context, w http.ResponseWriter, results <
 				))
 			}
 			errSpan.End()
-			level.Error(logger).Log("msg", "Failed to unmarshal volume_range response", "err", err)
+			logger.Error("Failed to unmarshal volume_range response", "err", err)
 			continue
 		}
 
@@ -275,7 +274,7 @@ func HandleLokiVolumeRange(ctx context.Context, w http.ResponseWriter, results <
 	if err := json.NewEncoder(w).Encode(finalResponse); err != nil {
 		encSpan.RecordError(err)
 		encSpan.SetStatus(codes.Error, "Failed to encode final volume_range response")
-		level.Error(logger).Log("msg", "Failed to encode final volume_range response", "err", err)
+		logger.Error("Failed to encode final volume_range response", "err", err)
 	}
 	encSpan.End()
 }

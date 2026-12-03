@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -17,8 +18,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/go-kit/log"
-	"github.com/go-kit/log/level"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/metric"
@@ -36,7 +35,7 @@ import (
 // CustomRoundTripper intercepts the request and response
 type CustomRoundTripper struct {
 	rt     http.RoundTripper
-	logger log.Logger
+	logger *slog.Logger
 }
 
 // redactHeaders returns a copy of the provided headers with sensitive values redacted.
@@ -69,12 +68,12 @@ func redactHeaders(h http.Header) http.Header {
 
 // RoundTrip method allows us to inspect and modify requests/responses
 func (c *CustomRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
-	if ce := level.Debug(c.logger); ce != nil {
+	if c.logger.Enabled(req.Context(), slog.LevelDebug) {
 		headersJSON, err := json.Marshal(redactHeaders(req.Header))
 		if err != nil {
-			_ = level.Error(c.logger).Log("msg", "Failed to marshal headers for logging", "err", err)
+			c.logger.Error("Failed to marshal headers for logging", "err", err)
 		} else {
-			_ = ce.Log("msg", "Custom RoundTrip", "url", req.URL.String(), "headers", string(headersJSON))
+			c.logger.DebugContext(req.Context(), "Custom RoundTrip", "url", req.URL.String(), "headers", string(headersJSON))
 		}
 	}
 
@@ -99,7 +98,7 @@ func (c *CustomRoundTripper) RoundTrip(req *http.Request) (*http.Response, error
 }
 
 // Function to create an HTTP client dynamically
-func createHTTPClient(instance cfg.ServerGroup, logger log.Logger) (*http.Client, error) {
+func createHTTPClient(instance cfg.ServerGroup, logger *slog.Logger) (*http.Client, error) {
 	// Set default timeout
 	dialTimeout := instance.HTTPClientConfig.DialTimeout
 	if dialTimeout == 0 {
@@ -192,7 +191,7 @@ type (
 	// atomically swappable snapshot so the configuration can be reloaded at
 	// runtime without a restart.
 	Proxy struct {
-		logger log.Logger
+		logger *slog.Logger
 		state  atomic.Pointer[proxyState]
 	}
 
@@ -204,7 +203,7 @@ type (
 		clients map[string]*http.Client
 	}
 
-	transformFn func(context.Context, http.ResponseWriter, <-chan *proxyresponse.BackendResponse, []string, log.Logger)
+	transformFn func(context.Context, http.ResponseWriter, <-chan *proxyresponse.BackendResponse, []string, *slog.Logger)
 
 	// softFailure is an upstream failure from a server group configured with
 	// ignore_error or downgrade_error. It does not fail the overall query.
@@ -216,7 +215,7 @@ type (
 
 // New builds a Proxy from the given configuration. It fails if any server
 // group's HTTP client cannot be created (e.g. an unreadable TLS file).
-func New(logger log.Logger, config *cfg.Config) (*Proxy, error) {
+func New(logger *slog.Logger, config *cfg.Config) (*Proxy, error) {
 	p := &Proxy{logger: logger}
 	if err := p.ApplyConfig(config); err != nil {
 		return nil, err
@@ -242,7 +241,7 @@ func (p *Proxy) ApplyConfig(config *cfg.Config) error {
 	return nil
 }
 
-func buildState(config *cfg.Config, logger log.Logger) (*proxyState, error) {
+func buildState(config *cfg.Config, logger *slog.Logger) (*proxyState, error) {
 	clients := make(map[string]*http.Client, len(config.ServerGroups))
 	for _, instance := range config.ServerGroups {
 		client, err := createHTTPClient(instance, logger)
@@ -276,7 +275,7 @@ func (p *Proxy) Handler() func(http.ResponseWriter, *http.Request) {
 		span := trace.SpanFromContext(r.Context())
 		span.SetAttributes(attribute.String("proxy.route_type", "detected_field_values"))
 		fieldName := r.PathValue("name")
-		p.fanoutRequest(w, r, func(ctx context.Context, w http.ResponseWriter, results <-chan *proxyresponse.BackendResponse, _ []string, logger log.Logger) {
+		p.fanoutRequest(w, r, func(ctx context.Context, w http.ResponseWriter, results <-chan *proxyresponse.BackendResponse, _ []string, logger *slog.Logger) {
 			handler.HandleLokiDetectedFieldValues(ctx, w, results, fieldName, logger)
 		})
 	})
@@ -292,7 +291,7 @@ func (p *Proxy) Handler() func(http.ResponseWriter, *http.Request) {
 
 		if handler.IsGrafanaHealthCheck(r) {
 			span.SetAttributes(attribute.Bool("proxy.health_check_intercept", true))
-			level.Info(logger).Log("msg", "Intercepted Grafana health check, returning static response")
+			logger.Info("Intercepted Grafana health check, returning static response")
 			handler.WriteGrafanaHealthCheckResponse(w, r, logger)
 			return
 		}
@@ -323,7 +322,7 @@ func (p *Proxy) Handler() func(http.ResponseWriter, *http.Request) {
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		span := trace.SpanFromContext(r.Context())
 		span.SetAttributes(attribute.String("proxy.route_type", "first_response"))
-		level.Warn(logger).Log("msg", "No route matched, returning first response only")
+		logger.Warn("No route matched, returning first response only")
 		p.fanoutRequest(w, r, forwardFirstResponse)
 	})
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -340,14 +339,14 @@ func (p *Proxy) Handler() func(http.ResponseWriter, *http.Request) {
 			attribute.Int("lokxy.server_groups", len(p.state.Load().config.ServerGroups)),
 		)
 
-		level.Info(logger).Log("msg", "Handling request", "method", method, "path", path, "query", r.URL.RawQuery)
+		logger.Info("Handling request", "method", method, "path", path, "query", r.URL.RawQuery)
 
 		mux.ServeHTTP(w, r.WithContext(ctx))
 	}
 }
 
 // Forward the first valid response for non-query endpoints
-func forwardFirstResponse(_ context.Context, w http.ResponseWriter, results <-chan *proxyresponse.BackendResponse, _ []string, logger log.Logger) {
+func forwardFirstResponse(_ context.Context, w http.ResponseWriter, results <-chan *proxyresponse.BackendResponse, _ []string, logger *slog.Logger) {
 	forwarded := false
 	for backendResp := range results {
 		resp := backendResp.Response
@@ -362,25 +361,25 @@ func forwardFirstResponse(_ context.Context, w http.ResponseWriter, results <-ch
 			w.Header().Set("Connection", "keep-alive")
 			w.WriteHeader(resp.StatusCode)
 			if _, err := io.Copy(w, resp.Body); err != nil {
-				level.Error(logger).Log("msg", "Failed to copy response body", "err", err)
+				logger.Error("Failed to copy response body", "err", err)
 			}
 			forwarded = true
 		} else {
 			// Drain the body of non-forwarded responses to prevent connection leaks
 			if _, err := io.Copy(io.Discard, resp.Body); err != nil {
-				level.Error(logger).Log("msg", "Failed to drain response body", "err", err)
+				logger.Error("Failed to drain response body", "err", err)
 			}
 		}
 
 		// Close all response bodies to prevent resource leaks
 		if err := resp.Body.Close(); err != nil {
-			level.Error(logger).Log("msg", "Failed to close response body", "err", err)
+			logger.Error("Failed to close response body", "err", err)
 		}
 	}
 
 	// If no responses were received from any upstream, return an error
 	if !forwarded {
-		level.Error(logger).Log("msg", "No healthy upstreams available")
+		logger.Error("No healthy upstreams available")
 		http.Error(w, "No healthy upstreams available", http.StatusBadGateway)
 	}
 }
@@ -401,7 +400,7 @@ func (p *Proxy) fanoutRequest(w http.ResponseWriter, r *http.Request, fn transfo
 		if err != nil {
 			span.RecordError(err)
 			span.SetStatus(codes.Error, "Failed to read request body")
-			level.Error(p.logger).Log("msg", "Failed to read request body", "err", err)
+			p.logger.Error("Failed to read request body", "err", err)
 			http.Error(w, "Failed to read request body", http.StatusBadRequest)
 			return
 		}
@@ -447,7 +446,7 @@ func (p *Proxy) fanoutRequest(w http.ResponseWriter, r *http.Request, fn transfo
 			client, ok := st.clients[instance.Name]
 			if !ok {
 				requestSpan.SetStatus(codes.Error, "Missing HTTP client")
-				level.Error(p.logger).Log("msg", "Missing HTTP client", "instance", instance.Name)
+				p.logger.Error("Missing HTTP client", "instance", instance.Name)
 				return recordFailure(&proxyresponse.BackendError{
 					Err:         fmt.Errorf("missing HTTP client for instance %s", instance.Name),
 					BackendName: instance.Name,
@@ -479,7 +478,7 @@ func (p *Proxy) fanoutRequest(w http.ResponseWriter, r *http.Request, fn transfo
 					attribute.String("method", r.Method),
 					attribute.String("server_group", instance.Name),
 				))
-				level.Error(p.logger).Log("msg", "Failed to create request", "instance", instance.Name, "err", err)
+				p.logger.Error("Failed to create request", "instance", instance.Name, "err", err)
 				return recordFailure(&proxyresponse.BackendError{
 					Err:         err,
 					BackendName: instance.Name,
@@ -494,10 +493,10 @@ func (p *Proxy) fanoutRequest(w http.ResponseWriter, r *http.Request, fn transfo
 
 			traces.InjectTraceToHTTPRequest(upstreamCtx, req)
 
-			if ce := level.Debug(p.logger); ce != nil {
+			if p.logger.Enabled(upstreamCtx, slog.LevelDebug) {
 				for name, headers := range redactHeaders(req.Header) {
 					for _, h := range headers {
-						_ = ce.Log("msg", "Request Header", "Name", name, "Value", h)
+						p.logger.DebugContext(upstreamCtx, "Request Header", "Name", name, "Value", h)
 					}
 				}
 			}
@@ -512,7 +511,7 @@ func (p *Proxy) fanoutRequest(w http.ResponseWriter, r *http.Request, fn transfo
 					attribute.String("method", r.Method),
 					attribute.String("server_group", instance.Name),
 				))
-				level.Error(p.logger).Log("msg", "Error querying Loki instance", "instance", instance.Name, "err", err)
+				p.logger.Error("Error querying Loki instance", "instance", instance.Name, "err", err)
 				return recordFailure(&proxyresponse.BackendError{
 					Err:         err,
 					BackendName: instance.Name,
@@ -537,8 +536,7 @@ func (p *Proxy) fanoutRequest(w http.ResponseWriter, r *http.Request, fn transfo
 
 			// Check for error response (non-2xx status code)
 			if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-				level.Error(p.logger).Log(
-					"msg", "Backend returned error response",
+				p.logger.Error("Backend returned error response",
 					"instance", instance.Name,
 					"status", resp.StatusCode,
 				)
@@ -547,8 +545,7 @@ func (p *Proxy) fanoutRequest(w http.ResponseWriter, r *http.Request, fn transfo
 				bodyBytes, err := io.ReadAll(resp.Body)
 				resp.Body.Close()
 				if err != nil {
-					level.Error(p.logger).Log(
-						"msg", "Failed to read error response body",
+					p.logger.Error("Failed to read error response body",
 						"backend", instance.Name,
 						"err", err,
 					)
@@ -572,7 +569,7 @@ func (p *Proxy) fanoutRequest(w http.ResponseWriter, r *http.Request, fn transfo
 					attribute.String("method", r.Method),
 					attribute.String("server_group", instance.Name),
 				))
-				level.Error(p.logger).Log("msg", "Failed to read upstream response body", "instance", instance.Name, "err", err)
+				p.logger.Error("Failed to read upstream response body", "instance", instance.Name, "err", err)
 				return recordFailure(&proxyresponse.BackendError{
 					Err:         err,
 					BackendName: instance.Name,
@@ -596,14 +593,14 @@ func (p *Proxy) fanoutRequest(w http.ResponseWriter, r *http.Request, fn transfo
 	if err != nil {
 		berr := &proxyresponse.BackendError{}
 		if errors.As(err, &berr) {
-			level.Error(p.logger).Log("msg", "Failed to fetch responses", "err", err, "instance", berr.BackendName)
+			p.logger.Error("Failed to fetch responses", "err", err, "instance", berr.BackendName)
 			if berr.StatusCode != 0 {
 				proxyresponse.ForwardBackendError(w, berr.BackendName, berr.StatusCode, berr.Data, p.logger)
 			} else {
 				proxyresponse.ForwardConnectionError(w, berr, p.logger)
 			}
 		} else {
-			level.Error(p.logger).Log("msg", "Failed to fetch responses from upstreams", "err", err)
+			p.logger.Error("Failed to fetch responses from upstreams", "err", err)
 			http.Error(w, "No healthy upstreams available", http.StatusBadGateway)
 		}
 
@@ -611,10 +608,10 @@ func (p *Proxy) fanoutRequest(w http.ResponseWriter, r *http.Request, fn transfo
 			if remaining.Response != nil && remaining.Response.Body != nil {
 				_, err := io.Copy(io.Discard, remaining.Response.Body)
 				if err != nil {
-					level.Error(p.logger).Log("msg", "Failed to read response body", "err", err, "instance", remaining.BackendName)
+					p.logger.Error("Failed to read response body", "err", err, "instance", remaining.BackendName)
 				}
 				if err := remaining.Response.Body.Close(); err != nil {
-					level.Error(p.logger).Log("msg", "Failed to close response body", "err", err, "instance", remaining.BackendName)
+					p.logger.Error("Failed to close response body", "err", err, "instance", remaining.BackendName)
 				}
 			}
 		}
@@ -638,9 +635,9 @@ func (p *Proxy) fanoutRequest(w http.ResponseWriter, r *http.Request, fn transfo
 				msg = fmt.Sprintf("status %d: %s", sf.berr.StatusCode, strings.TrimSpace(string(sf.berr.Data)))
 			}
 			warnings = append(warnings, fmt.Sprintf("server group %q error downgraded to warning: %s", sf.berr.BackendName, msg))
-			level.Warn(p.logger).Log("msg", "Server group error downgraded to warning", "instance", sf.berr.BackendName, "err", sf.berr.Error())
+			p.logger.Warn("Server group error downgraded to warning", "instance", sf.berr.BackendName, "err", sf.berr.Error())
 		} else {
-			level.Debug(p.logger).Log("msg", "Server group error ignored", "instance", sf.berr.BackendName, "err", sf.berr.Error())
+			p.logger.Debug("Server group error ignored", "instance", sf.berr.BackendName, "err", sf.berr.Error())
 		}
 		metrics.RequestDegraded.Add(r.Context(), 1, metric.WithAttributes(
 			attribute.String("path", r.Pattern),
@@ -654,7 +651,7 @@ func (p *Proxy) fanoutRequest(w http.ResponseWriter, r *http.Request, fn transfo
 	// there is no data to merge. Forward the last failure rather than return a
 	// misleading empty success.
 	if len(results) == 0 && softCount > 0 {
-		level.Error(p.logger).Log("msg", "All optional server groups failed", "instance", lastSoft.BackendName)
+		p.logger.Error("All optional server groups failed", "instance", lastSoft.BackendName)
 		if lastSoft.StatusCode != 0 {
 			proxyresponse.ForwardBackendError(w, lastSoft.BackendName, lastSoft.StatusCode, lastSoft.Data, p.logger)
 		} else {

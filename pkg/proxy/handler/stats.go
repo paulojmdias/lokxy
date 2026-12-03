@@ -4,15 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
-
-	"github.com/go-kit/log"
-	"github.com/go-kit/log/level"
 
 	"github.com/paulojmdias/lokxy/pkg/proxy/proxyresponse"
 )
 
-func HandleLokiStats(_ context.Context, w http.ResponseWriter, results <-chan *proxyresponse.BackendResponse, _ []string, logger log.Logger) {
+func HandleLokiStats(_ context.Context, w http.ResponseWriter, results <-chan *proxyresponse.BackendResponse, _ []string, logger *slog.Logger) {
 	var totalStreams, totalChunks, totalBytes, totalEntries int
 
 	for backendResp := range results {
@@ -21,7 +19,7 @@ func HandleLokiStats(_ context.Context, w http.ResponseWriter, results <-chan *p
 		bodyBytes, err := io.ReadAll(resp.Body)
 		resp.Body.Close()
 		if err != nil {
-			level.Error(logger).Log("msg", "Failed to read response body", "err", err)
+			logger.Error("Failed to read response body", "err", err)
 			continue
 		}
 
@@ -33,7 +31,7 @@ func HandleLokiStats(_ context.Context, w http.ResponseWriter, results <-chan *p
 			Entries int `json:"entries"`
 		}
 		if err := json.Unmarshal(bodyBytes, &statsResponse); err != nil {
-			level.Error(logger).Log("msg", "Failed to unmarshal stats response", "err", err)
+			logger.Error("Failed to unmarshal stats response", "err", err)
 			continue
 		}
 
@@ -54,6 +52,6 @@ func HandleLokiStats(_ context.Context, w http.ResponseWriter, results <-chan *p
 
 	// Send the merged stats response back to the client
 	if err := json.NewEncoder(w).Encode(finalStatsResponse); err != nil {
-		level.Error(logger).Log("msg", "Failed to encode final response", "err", err)
+		logger.Error("Failed to encode final response", "err", err)
 	}
 }

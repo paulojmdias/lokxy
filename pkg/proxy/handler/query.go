@@ -5,14 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
 
-	"github.com/go-kit/log"
-	"github.com/go-kit/log/level"
 	"github.com/grafana/loki/v3/pkg/loghttp"
 	"github.com/grafana/loki/v3/pkg/logqlmodel/stats" // For statistics
 	"github.com/prometheus/common/model"
@@ -29,7 +28,7 @@ type encodingFlagsEnvelope struct {
 }
 
 // Handle Loki query and query_range responses
-func HandleLokiQueries(_ context.Context, w http.ResponseWriter, results <-chan *proxyresponse.BackendResponse, warnings []string, logger log.Logger) {
+func HandleLokiQueries(ctx context.Context, w http.ResponseWriter, results <-chan *proxyresponse.BackendResponse, warnings []string, logger *slog.Logger) {
 	var mergedStreams []loghttp.Stream
 	var mergedMatrix loghttp.Matrix
 	var mergedVector loghttp.Vector
@@ -49,19 +48,19 @@ func HandleLokiQueries(_ context.Context, w http.ResponseWriter, results <-chan 
 		bodyBytes, err := io.ReadAll(resp.Body)
 		resp.Body.Close()
 		if err != nil {
-			level.Error(logger).Log("msg", "Failed to read response body", "err", err)
+			logger.Error("Failed to read response body", "err", err)
 			continue
 		}
 
 		// Log the full body for debugging (guard to avoid string copy when debug is off)
-		if ce := level.Debug(logger); ce != nil {
-			_ = ce.Log("msg", "Complete body received", "body", string(bodyBytes))
+		if logger.Enabled(ctx, slog.LevelDebug) {
+			logger.DebugContext(ctx, "Complete body received", "body", string(bodyBytes))
 		}
 
 		// Single parse into loghttp.QueryResponse
 		var queryResult loghttp.QueryResponse
 		if err := json.Unmarshal(bodyBytes, &queryResult); err != nil {
-			level.Error(logger).Log("msg", "Failed to unmarshal into loghttp.QueryResponse", "err", err)
+			logger.Error("Failed to unmarshal into loghttp.QueryResponse", "err", err)
 			continue
 		}
 
@@ -87,7 +86,7 @@ func HandleLokiQueries(_ context.Context, w http.ResponseWriter, results <-chan 
 		case loghttp.ResultTypeStream:
 			streams, ok := queryResult.Data.Result.(loghttp.Streams)
 			if !ok {
-				level.Error(logger).Log("msg", "Failed to assert type to loghttp.Streams")
+				logger.Error("Failed to assert type to loghttp.Streams")
 				continue
 			}
 			mergedStreams = append(mergedStreams, streams...)
@@ -95,7 +94,7 @@ func HandleLokiQueries(_ context.Context, w http.ResponseWriter, results <-chan 
 		case loghttp.ResultTypeMatrix:
 			matrix, ok := queryResult.Data.Result.(loghttp.Matrix)
 			if !ok {
-				level.Error(logger).Log("msg", "Failed to assert type to loghttp.Matrix")
+				logger.Error("Failed to assert type to loghttp.Matrix")
 				continue
 			}
 			for _, entry := range matrix {
@@ -111,16 +110,16 @@ func HandleLokiQueries(_ context.Context, w http.ResponseWriter, results <-chan 
 		case loghttp.ResultTypeVector:
 			vector, ok := queryResult.Data.Result.(loghttp.Vector)
 			if !ok {
-				level.Error(logger).Log("msg", "Failed to assert type to loghttp.Vector")
+				logger.Error("Failed to assert type to loghttp.Vector")
 				continue
 			}
 			for _, sample := range vector {
 				fp := sample.Metric.Fingerprint()
 				if existing, exists := vectorMap[fp]; exists {
-					if ce := level.Debug(logger); ce != nil {
+					if logger.Enabled(ctx, slog.LevelDebug) {
 						if existing.Value != sample.Value {
-							_ = ce.Log(
-								"msg", "vector dedup: different values for same series",
+							logger.DebugContext(ctx,
+								"vector dedup: different values for same series",
 								"metric", modelMetricKey(sample.Metric),
 								"existing_value", existing.Value,
 								"incoming_value", sample.Value,
@@ -277,7 +276,7 @@ func HandleLokiQueries(_ context.Context, w http.ResponseWriter, results <-chan 
 	}
 
 	if err := json.NewEncoder(w).Encode(finalResponse); err != nil {
-		level.Error(logger).Log("msg", "Failed to encode final response", "err", err)
+		logger.Error("Failed to encode final response", "err", err)
 	}
 }
 

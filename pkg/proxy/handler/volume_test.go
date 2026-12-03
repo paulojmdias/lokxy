@@ -3,18 +3,18 @@ package handler
 import (
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
-	"github.com/go-kit/log"
 	"github.com/stretchr/testify/require"
 
 	"github.com/paulojmdias/lokxy/pkg/proxy/proxyresponse"
 )
 
 func TestHandleLokiVolume(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	tests := []struct {
 		name            string
@@ -108,7 +108,7 @@ func TestHandleLokiVolume(t *testing.T) {
 }
 
 func TestHandleLokiVolumeWithInvalidJSON(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	results := make(chan *proxyresponse.BackendResponse, 1)
 	resp := httptest.NewRecorder()
@@ -127,7 +127,7 @@ func TestHandleLokiVolumeWithInvalidJSON(t *testing.T) {
 }
 
 func TestHandleLokiVolumeResponseReaderError(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	results := make(chan *proxyresponse.BackendResponse, 1)
 	resp := &http.Response{
@@ -228,7 +228,7 @@ func TestMergeMatrixValues(t *testing.T) {
 }
 
 func TestHandleLokiVolume_SameMetricSumming(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	// Two backends return the same metric key; values should be summed.
 	body1 := `{"status":"success","data":{"resultType":"vector","result":[{"metric":{"__name__":"volume_bytes"},"value":[1609459200,"1000"]}]}}`
@@ -252,7 +252,7 @@ func TestHandleLokiVolume_SameMetricSumming(t *testing.T) {
 }
 
 func TestHandleLokiVolume_NilResponseBody(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	results := make(chan *proxyresponse.BackendResponse, 1)
 	results <- &proxyresponse.BackendResponse{Response: nil, BackendName: "loki1"}
@@ -267,7 +267,7 @@ func TestHandleLokiVolume_NilResponseBody(t *testing.T) {
 }
 
 func TestHandleLokiVolumeRange_SameMetricMerging(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	// Two backends: same metric key, same timestamp — values should be summed.
 	body1 := `{"status":"success","data":{"resultType":"matrix","result":[{"metric":{"__name__":"volume_bytes"},"values":[[1609459200,"100"]]}]}}`
@@ -292,7 +292,7 @@ func TestHandleLokiVolumeRange_SameMetricMerging(t *testing.T) {
 }
 
 func TestHandleLokiVolumeRange_InvalidJSON(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	results := make(chan *proxyresponse.BackendResponse, 1)
 	rec := httptest.NewRecorder()
@@ -309,7 +309,7 @@ func TestHandleLokiVolumeRange_InvalidJSON(t *testing.T) {
 }
 
 func TestHandleLokiVolumeRange_ReadError(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	results := make(chan *proxyresponse.BackendResponse, 1)
 	results <- wrapResponse(&http.Response{StatusCode: 200, Body: &failingReader{}})
@@ -324,7 +324,7 @@ func TestHandleLokiVolumeRange_ReadError(t *testing.T) {
 }
 
 func TestHandleLokiVolumeRange_NilResponseBody(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	results := make(chan *proxyresponse.BackendResponse, 1)
 	results <- &proxyresponse.BackendResponse{Response: nil, BackendName: "loki1"}
@@ -339,7 +339,7 @@ func TestHandleLokiVolumeRange_NilResponseBody(t *testing.T) {
 }
 
 func TestHandleLokiVolumeRange(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	tests := []struct {
 		name            string

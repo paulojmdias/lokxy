@@ -2,12 +2,12 @@ package config
 
 import (
 	"context"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
-	"github.com/go-kit/log"
 	"github.com/stretchr/testify/require"
 )
 
@@ -20,7 +20,7 @@ func startWatch(t *testing.T, path string) <-chan struct{} {
 	changed := make(chan struct{}, 16)
 	done := make(chan error, 1)
 	go func() {
-		done <- Watch(ctx, path, log.NewNopLogger(), func() {
+		done <- Watch(ctx, path, slog.New(slog.DiscardHandler), func() {
 			changed <- struct{}{}
 		})
 	}()

@@ -4,15 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
-
-	"github.com/go-kit/log"
-	"github.com/go-kit/log/level"
 
 	"github.com/paulojmdias/lokxy/pkg/proxy/proxyresponse"
 )
 
-func HandleLokiSeries(_ context.Context, w http.ResponseWriter, results <-chan *proxyresponse.BackendResponse, _ []string, logger log.Logger) {
+func HandleLokiSeries(_ context.Context, w http.ResponseWriter, results <-chan *proxyresponse.BackendResponse, _ []string, logger *slog.Logger) {
 	var mergedSeries []map[string]string // Assuming series is a map of labels
 
 	for backendResp := range results {
@@ -21,7 +19,7 @@ func HandleLokiSeries(_ context.Context, w http.ResponseWriter, results <-chan *
 		bodyBytes, err := io.ReadAll(resp.Body)
 		resp.Body.Close()
 		if err != nil {
-			level.Error(logger).Log("msg", "Failed to read response body", "err", err)
+			logger.Error("Failed to read response body", "err", err)
 			continue
 		}
 
@@ -31,7 +29,7 @@ func HandleLokiSeries(_ context.Context, w http.ResponseWriter, results <-chan *
 			Status string              `json:"status"`
 		}
 		if err := json.Unmarshal(bodyBytes, &queryResult); err != nil {
-			level.Error(logger).Log("msg", "Failed to unmarshal Loki series response", "err", err)
+			logger.Error("Failed to unmarshal Loki series response", "err", err)
 			continue
 		}
 
@@ -40,7 +38,7 @@ func HandleLokiSeries(_ context.Context, w http.ResponseWriter, results <-chan *
 	}
 
 	// Log the merged series for debugging purposes
-	level.Debug(logger).Log("msg", "Merged series", "series", mergedSeries)
+	logger.Debug("Merged series", "series", mergedSeries)
 
 	// Prepare final response
 	finalResponse := map[string]any{
@@ -49,9 +47,9 @@ func HandleLokiSeries(_ context.Context, w http.ResponseWriter, results <-chan *
 	}
 
 	// Log the answer series for debugging purposes
-	level.Debug(logger).Log("msg", "Grafana Answer", "series", finalResponse)
+	logger.Debug("Grafana Answer", "series", finalResponse)
 
 	if err := json.NewEncoder(w).Encode(finalResponse); err != nil {
-		level.Error(logger).Log("msg", "Failed to encode final response", "err", err)
+		logger.Error("Failed to encode final response", "err", err)
 	}
 }

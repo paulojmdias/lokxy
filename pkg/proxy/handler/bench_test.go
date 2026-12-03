@@ -1,10 +1,9 @@
 package handler
 
 import (
+	"log/slog"
 	"net/http/httptest"
 	"testing"
-
-	"github.com/go-kit/log"
 
 	"github.com/paulojmdias/lokxy/pkg/proxy/proxyresponse"
 )
@@ -58,7 +57,7 @@ func makeResults(n int, body string) <-chan *proxyresponse.BackendResponse {
 }
 
 func BenchmarkHandleLokiLabels(b *testing.B) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 	for _, tc := range []struct {
 		name string
 		n    int
@@ -82,7 +81,7 @@ func BenchmarkHandleLokiLabels(b *testing.B) {
 }
 
 func BenchmarkHandleLokiQueries(b *testing.B) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 	for _, payload := range []struct {
 		name string
 		body string
@@ -114,7 +113,7 @@ func BenchmarkHandleLokiQueries(b *testing.B) {
 }
 
 func BenchmarkHandleLokiSeries(b *testing.B) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 	for _, tc := range []struct {
 		name string
 		n    int

@@ -4,11 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"sort"
 
-	"github.com/go-kit/log"
-	"github.com/go-kit/log/level"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/metric"
@@ -30,7 +29,7 @@ type LokiDetectedLabelsResponse struct {
 }
 
 // HandleLokiDetectedLabels aggregates detected labels from multiple Loki instances
-func HandleLokiDetectedLabels(ctx context.Context, w http.ResponseWriter, results <-chan *proxyresponse.BackendResponse, _ []string, logger log.Logger) {
+func HandleLokiDetectedLabels(ctx context.Context, w http.ResponseWriter, results <-chan *proxyresponse.BackendResponse, _ []string, logger *slog.Logger) {
 	ctx, span := traces.CreateSpan(ctx, "handle_detected_labels")
 	defer span.End()
 
@@ -51,7 +50,7 @@ func HandleLokiDetectedLabels(ctx context.Context, w http.ResponseWriter, result
 			}
 			responseSpan.End()
 
-			level.Error(logger).Log("msg", "Nil upstream response/body for detected labels")
+			logger.Error("Nil upstream response/body for detected labels")
 			continue
 		}
 
@@ -70,11 +69,11 @@ func HandleLokiDetectedLabels(ctx context.Context, w http.ResponseWriter, result
 			}
 			responseSpan.End()
 
-			level.Error(logger).Log("msg", "Failed to read response body", "err", err)
+			logger.Error("Failed to read response body", "err", err)
 			continue
 		}
 
-		level.Debug(logger).Log("msg", "Received body for detected labels", "body", string(bodyBytes))
+		logger.Debug("Received body for detected labels", "body", string(bodyBytes))
 
 		var lokiResponse LokiDetectedLabelsResponse
 		if err := json.Unmarshal(bodyBytes, &lokiResponse); err != nil {
@@ -90,7 +89,7 @@ func HandleLokiDetectedLabels(ctx context.Context, w http.ResponseWriter, result
 			}
 			responseSpan.End()
 
-			level.Error(logger).Log("msg", "Failed to unmarshal detected labels response", "err", err)
+			logger.Error("Failed to unmarshal detected labels response", "err", err)
 			continue
 		}
 
@@ -126,6 +125,6 @@ func HandleLokiDetectedLabels(ctx context.Context, w http.ResponseWriter, result
 		encSpan.SetStatus(codes.Error, "Failed to encode final detected labels response")
 		encSpan.End()
 
-		level.Error(logger).Log("msg", "Failed to encode final detected labels response", "err", err)
+		logger.Error("Failed to encode final detected labels response", "err", err)
 	}
 }

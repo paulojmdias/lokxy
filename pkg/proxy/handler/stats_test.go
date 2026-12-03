@@ -3,11 +3,11 @@ package handler
 import (
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
-	"github.com/go-kit/log"
 	"github.com/stretchr/testify/require"
 
 	"github.com/paulojmdias/lokxy/pkg/proxy/proxyresponse"
@@ -30,7 +30,7 @@ func decodeStatsResponse(t *testing.T, w *httptest.ResponseRecorder) statsRespon
 }
 
 func TestHandleLokiStats_SingleResponse(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	body := `{
 		"streams": 10,
@@ -57,7 +57,7 @@ func TestHandleLokiStats_SingleResponse(t *testing.T) {
 }
 
 func TestHandleLokiStats_MultipleResponses(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	responses := []string{
 		`{"streams": 10, "chunks": 100, "bytes": 1000, "entries": 500}`,
@@ -86,7 +86,7 @@ func TestHandleLokiStats_MultipleResponses(t *testing.T) {
 }
 
 func TestHandleLokiStats_EmptyStats(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	body := `{"streams": 0, "chunks": 0, "bytes": 0, "entries": 0}`
 
@@ -108,7 +108,7 @@ func TestHandleLokiStats_EmptyStats(t *testing.T) {
 }
 
 func TestHandleLokiStats_InvalidJSON(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	results := make(chan *proxyresponse.BackendResponse, 1)
 	rec := httptest.NewRecorder()
@@ -129,7 +129,7 @@ func TestHandleLokiStats_InvalidJSON(t *testing.T) {
 }
 
 func TestHandleLokiStats_ResponseReaderError(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	results := make(chan *proxyresponse.BackendResponse, 1)
 	results <- wrapResponse(&http.Response{
@@ -151,7 +151,7 @@ func TestHandleLokiStats_ResponseReaderError(t *testing.T) {
 }
 
 func TestHandleLokiStats_PartialFailure(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	results := make(chan *proxyresponse.BackendResponse, 3)
 
@@ -185,7 +185,7 @@ func TestHandleLokiStats_PartialFailure(t *testing.T) {
 }
 
 func TestHandleLokiStats_LargeNumbers(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	body := `{
 		"streams": 1000000,
@@ -212,7 +212,7 @@ func TestHandleLokiStats_LargeNumbers(t *testing.T) {
 }
 
 func TestHandleLokiStats_MixedZeroAndNonZero(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	responses := []string{
 		`{"streams": 0, "chunks": 0, "bytes": 0, "entries": 0}`,
@@ -241,7 +241,7 @@ func TestHandleLokiStats_MixedZeroAndNonZero(t *testing.T) {
 }
 
 func TestHandleLokiStats_NoResponses(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	results := make(chan *proxyresponse.BackendResponse)
 	close(results)
@@ -259,7 +259,7 @@ func TestHandleLokiStats_NoResponses(t *testing.T) {
 }
 
 func TestHandleLokiStats_EmptyBody(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	// Valid JSON with zero stats — exercises the zero-accumulation path.
 	results := make(chan *proxyresponse.BackendResponse, 1)

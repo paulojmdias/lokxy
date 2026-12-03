@@ -6,13 +6,12 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"strings"
 	"sync"
 
-	"github.com/go-kit/log"
-	"github.com/go-kit/log/level"
 	"github.com/gorilla/websocket"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -33,7 +32,7 @@ var upgrader = websocket.Upgrader{
 }
 
 // createWebSocketDialer creates a WebSocket dialer with the appropriate TLS configuration
-func createWebSocketDialer(instance cfg.ServerGroup, logger log.Logger) (*websocket.Dialer, error) {
+func createWebSocketDialer(instance cfg.ServerGroup, logger *slog.Logger) (*websocket.Dialer, error) {
 	tlsConfig := &tls.Config{
 		InsecureSkipVerify: instance.HTTPClientConfig.TLSConfig.InsecureSkipVerify,
 	}
@@ -42,7 +41,7 @@ func createWebSocketDialer(instance cfg.ServerGroup, logger log.Logger) (*websoc
 	if instance.HTTPClientConfig.TLSConfig.CAFile != "" {
 		caCert, err := os.ReadFile(instance.HTTPClientConfig.TLSConfig.CAFile)
 		if err != nil {
-			level.Error(logger).Log("msg", "Failed to load CA certificate", "file", instance.HTTPClientConfig.TLSConfig.CAFile, "err", err)
+			logger.Error("Failed to load CA certificate", "file", instance.HTTPClientConfig.TLSConfig.CAFile, "err", err)
 			return nil, err
 		}
 		caCertPool := x509.NewCertPool()
@@ -54,7 +53,7 @@ func createWebSocketDialer(instance cfg.ServerGroup, logger log.Logger) (*websoc
 	if instance.HTTPClientConfig.TLSConfig.CertFile != "" && instance.HTTPClientConfig.TLSConfig.KeyFile != "" {
 		cert, err := tls.LoadX509KeyPair(instance.HTTPClientConfig.TLSConfig.CertFile, instance.HTTPClientConfig.TLSConfig.KeyFile)
 		if err != nil {
-			level.Error(logger).Log("msg", "Failed to load client certificate and key", "certFile", instance.HTTPClientConfig.TLSConfig.CertFile, "keyFile", instance.HTTPClientConfig.TLSConfig.KeyFile, "err", err)
+			logger.Error("Failed to load client certificate and key", "certFile", instance.HTTPClientConfig.TLSConfig.CertFile, "keyFile", instance.HTTPClientConfig.TLSConfig.KeyFile, "err", err)
 			return nil, err
 		}
 		tlsConfig.Certificates = []tls.Certificate{cert}
@@ -70,7 +69,7 @@ func createWebSocketDialer(instance cfg.ServerGroup, logger log.Logger) (*websoc
 }
 
 // Handle WebSocket connections for the Loki Tail API
-func HandleTailWebSocket(ctx context.Context, w http.ResponseWriter, r *http.Request, config *cfg.Config, logger log.Logger) {
+func HandleTailWebSocket(ctx context.Context, w http.ResponseWriter, r *http.Request, config *cfg.Config, logger *slog.Logger) {
 	ctx, span := traces.CreateSpan(ctx, "websocket_tail_handler")
 	defer span.End()
 
@@ -83,7 +82,7 @@ func HandleTailWebSocket(ctx context.Context, w http.ResponseWriter, r *http.Req
 	if err != nil {
 		span.RecordError(err)
 		span.SetStatus(codes.Error, "Failed to upgrade connection")
-		level.Error(logger).Log("msg", "Failed to upgrade connection", "err", err)
+		logger.Error("Failed to upgrade connection", "err", err)
 		return
 	}
 	defer clientConn.Close()
@@ -126,7 +125,7 @@ func HandleTailWebSocket(ctx context.Context, w http.ResponseWriter, r *http.Req
 			}
 
 			backendSpan.SetAttributes(attribute.String("upstream.target_url", targetURL))
-			level.Info(logger).Log("msg", "Connecting to Loki WebSocket instance", "url", targetURL)
+			logger.Info("Connecting to Loki WebSocket instance", "url", targetURL)
 
 			// Create WebSocket dialer with TLS config
 			dialer, err := createWebSocketDialer(instance, logger)
@@ -138,7 +137,7 @@ func HandleTailWebSocket(ctx context.Context, w http.ResponseWriter, r *http.Req
 					attribute.String("method", "GET"),
 					attribute.String("server_group", instance.Name),
 				))
-				level.Error(logger).Log("msg", "Failed to create WebSocket dialer", "instance", instance.Name, "err", err)
+				logger.Error("Failed to create WebSocket dialer", "instance", instance.Name, "err", err)
 				return
 			}
 
@@ -167,7 +166,7 @@ func HandleTailWebSocket(ctx context.Context, w http.ResponseWriter, r *http.Req
 					attribute.String("method", "GET"),
 					attribute.String("server_group", instance.Name),
 				))
-				level.Error(logger).Log("msg", "Failed to connect to Loki WebSocket", "instance", instance.Name, "err", err)
+				logger.Error("Failed to connect to Loki WebSocket", "instance", instance.Name, "err", err)
 				if resp != nil {
 					backendSpan.SetAttributes(attribute.Int("upstream.handshake_status", resp.StatusCode))
 					// Record error count
@@ -178,7 +177,7 @@ func HandleTailWebSocket(ctx context.Context, w http.ResponseWriter, r *http.Req
 					))
 					body, _ := io.ReadAll(resp.Body)
 					resp.Body.Close()
-					level.Error(logger).Log("msg", "Handshake response", "status", resp.StatusCode, "body", string(body))
+					logger.Error("Handshake response", "status", resp.StatusCode, "body", string(body))
 				}
 				return
 			}
@@ -206,7 +205,7 @@ func HandleTailWebSocket(ctx context.Context, w http.ResponseWriter, r *http.Req
 						attribute.String("method", "GET"),
 						attribute.String("server_group", instance.Name),
 					))
-					level.Error(logger).Log("msg", "Error reading WebSocket message", "instance", instance.Name, "err", err)
+					logger.Error("Error reading WebSocket message", "instance", instance.Name, "err", err)
 
 					backendSpan.SetAttributes(attribute.Int("upstream.messages_received", messageCount))
 					return
@@ -224,7 +223,7 @@ func HandleTailWebSocket(ctx context.Context, w http.ResponseWriter, r *http.Req
 						attribute.String("method", "GET"),
 						attribute.String("server_group", instance.Name),
 					))
-					level.Error(logger).Log("msg", "Failed to decode WebSocket message", "instance", instance.Name, "err", err)
+					logger.Error("Failed to decode WebSocket message", "instance", instance.Name, "err", err)
 					backendSpan.SetAttributes(attribute.Int("upstream.messages_received", messageCount))
 					return
 				}
@@ -249,7 +248,7 @@ func HandleTailWebSocket(ctx context.Context, w http.ResponseWriter, r *http.Req
 			if err := clientConn.WriteJSON(response); err != nil {
 				forwardSpan.RecordError(err)
 				forwardSpan.SetStatus(codes.Error, "Error writing to client WebSocket")
-				level.Error(logger).Log("msg", "Error writing to client WebSocket", "err", err)
+				logger.Error("Error writing to client WebSocket", "err", err)
 				forwardSpan.SetAttributes(attribute.Int("client.messages_forwarded", forwardedMessages))
 				return
 			}

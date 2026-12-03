@@ -3,12 +3,11 @@ package config
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"path/filepath"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
-	"github.com/go-kit/log"
-	"github.com/go-kit/log/level"
 )
 
 // watchDebounce collapses the bursts of filesystem events emitted by editors
@@ -26,7 +25,7 @@ const kubernetesDataLink = "..data"
 // survives atomic replacement, as done by the kubelet for ConfigMap mounts
 // (the ..data symlink swap changes the file's inode) and by editors that
 // write-and-rename.
-func Watch(ctx context.Context, path string, logger log.Logger, onChange func()) error {
+func Watch(ctx context.Context, path string, logger *slog.Logger, onChange func()) error {
 	absPath, err := filepath.Abs(path)
 	if err != nil {
 		return fmt.Errorf("failed to resolve config path %q: %w", path, err)
@@ -42,7 +41,7 @@ func Watch(ctx context.Context, path string, logger log.Logger, onChange func())
 	if err := watcher.Add(dir); err != nil {
 		return fmt.Errorf("failed to watch config directory %q: %w", dir, err)
 	}
-	level.Info(logger).Log("msg", "Watching configuration file for changes", "path", absPath)
+	logger.Info("Watching configuration file for changes", "path", absPath)
 
 	debounce := time.NewTimer(watchDebounce)
 	debounce.Stop()
@@ -63,9 +62,9 @@ func Watch(ctx context.Context, path string, logger log.Logger, onChange func())
 			if !ok {
 				return nil
 			}
-			level.Error(logger).Log("msg", "Config watcher error", "err", err)
+			logger.Error("Config watcher error", "err", err)
 		case <-debounce.C:
-			level.Info(logger).Log("msg", "Configuration file changed on disk", "path", absPath)
+			logger.Info("Configuration file changed on disk", "path", absPath)
 			onChange()
 		}
 	}

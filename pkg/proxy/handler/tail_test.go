@@ -2,13 +2,13 @@ package handler
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/go-kit/log"
 	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/require"
 
@@ -16,7 +16,7 @@ import (
 )
 
 func TestCreateWebSocketDialer_WithoutTLS(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	instance := cfg.ServerGroup{
 		Name: "test-instance",
@@ -32,7 +32,7 @@ func TestCreateWebSocketDialer_WithoutTLS(t *testing.T) {
 }
 
 func TestCreateWebSocketDialer_InsecureSkipVerify(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	instance := cfg.ServerGroup{
 		Name: "test-instance",
@@ -48,7 +48,7 @@ func TestCreateWebSocketDialer_InsecureSkipVerify(t *testing.T) {
 }
 
 func TestCreateWebSocketDialer_InvalidCAFile(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	instance := cfg.ServerGroup{
 		Name: "test-instance",
@@ -62,7 +62,7 @@ func TestCreateWebSocketDialer_InvalidCAFile(t *testing.T) {
 }
 
 func TestCreateWebSocketDialer_InvalidCertFile(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	instance := cfg.ServerGroup{
 		Name: "test-instance",
@@ -77,7 +77,7 @@ func TestCreateWebSocketDialer_InvalidCertFile(t *testing.T) {
 }
 
 func TestHandleTailWebSocket_UpgradeFailure(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 	config := &cfg.Config{
 		ServerGroups: []cfg.ServerGroup{},
 	}
@@ -97,7 +97,7 @@ func TestHandleTailWebSocket_Integration(t *testing.T) {
 		t.Skip("Skipping integration test in short mode")
 	}
 
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	// Create a mock Loki backend WebSocket server
 	mockLokiServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -166,7 +166,7 @@ func TestHandleTailWebSocket_Integration(t *testing.T) {
 }
 
 func TestHandleTailWebSocket_NoBackends(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 	config := &cfg.Config{
 		ServerGroups: []cfg.ServerGroup{},
 	}
@@ -210,7 +210,7 @@ func TestHandleTailWebSocket_URLSchemeRewrite_HTTP(t *testing.T) {
 	// is no WS listener there — but we can observe the behaviour via the
 	// integration server (upgrade succeeds on the client side, backend fails
 	// silently). Here we just assert the config URL starts with http://.
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	serverGroup := cfg.ServerGroup{
 		Name: "http-backend",
@@ -242,7 +242,7 @@ func TestHandleTailWebSocket_URLSchemeRewrite_HTTP(t *testing.T) {
 }
 
 func TestHandleTailWebSocket_URLSchemeRewrite_HTTPS(t *testing.T) {
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	serverGroup := cfg.ServerGroup{
 		Name: "https-backend",
@@ -276,7 +276,7 @@ func TestHandleTailWebSocket_InvalidJSONFromBackend(t *testing.T) {
 		t.Skip("Skipping integration test in short mode")
 	}
 
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	// Backend sends raw non-JSON bytes, causing the JSON decode goroutine to exit.
 	mockBackend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -320,7 +320,7 @@ func TestHandleTailWebSocket_ContextCancellation(t *testing.T) {
 		t.Skip("Skipping integration test in short mode")
 	}
 
-	logger := log.NewNopLogger()
+	logger := slog.New(slog.DiscardHandler)
 
 	// Create a mock backend that stays open
 	mockBackend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
