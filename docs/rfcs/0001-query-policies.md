@@ -191,8 +191,8 @@ for each rule in declaration order:
                        if enforcement == enforce: stop evaluating further rules
     require_matcher -> for each group the rule matched, check rule.require;
                        record one violation listing every missing label
-                       if none is missing and the rule matched every group (at least one):
-                         accepted = true
+                       if none is missing, the rule matched every group (at least one)
+                       and each group stays within rule.when: accepted = true
     inject_matcher  -> record injection (applied after evaluation)
 
 if not accepted, the query parsed, the endpoint is in the default endpoint set,
@@ -219,7 +219,10 @@ Properties:
 5. **Decisions use the original query.** Injections are applied after evaluation, so an
    injected matcher can never satisfy a requirement.
 6. **Only a full pass suppresses `default_action: block`.** That means an `allow` that
-   fired, or a satisfied `require_matcher` that matched every group. Violations, including
+   fired, or a satisfied `require_matcher` that matched every group and keeps each one
+   inside its `when` the way an `allow` must (see "Conditions"): with `when` on
+   `service: [payments]`, `{service="payments", namespace="p"}` is accepted, while
+   `{service=~".+", namespace="p"}` passes the rule but is still default-blocked. Violations, including
    `warn` ones, do not. If two `require_matcher` rules each cover a different selector of
    one query, the default still blocks it. A query with no selector (`vector(1)`) reads no
    logs, so the default does not apply to it. A request with no query at all is still
@@ -261,6 +264,10 @@ group needs at least one matcher on `name` of an allowed type. Then, for each ma
   for `service: payments` and skip every later rule. For `allow`, a group matches only if it
   has a `=` matcher on `name` with a listed value, or a `=~` matcher made only of listed
   literals (`payments|payments-worker`).
+  The same containment decides whether a satisfied `require_matcher` suppresses
+  `default_action: block`. There it extends to `regex` conditions (a `=` value or `=~`
+  literals that match the pattern) and to name-only conditions (a non-empty `=` value or
+  `=~` literals).
 - With `regex`: the pattern is tested against the matcher's value string (the literal for
   `=`/`!=`, the pattern text for `=~`/`!~`).
 - With neither: any matcher on `name` matches.
@@ -269,8 +276,9 @@ Matchers are compiled once per rule when the config loads. Per request, only the
 matchers are built (by the parser).
 
 **Catch-all matchers** are `!=""`, `!~""`, and any `=~` that matches one of two probe values
-no real stream carries: `"\x00\x7f"` and `"qzx0probe9lokxy"`. That covers `.*`, `.+`, `(.+)`,
-`.{1,}`, `[\s\S]+`, `\S+`, `\w+` and `[a-z0-9-]+`, while `prod-.+` still narrows. The same
+no real stream carries, chosen to hold no readable word: `"\x00\x7f"` and `"qzx0jvq9wkz"`.
+That covers `.*`, `.+`, `(.+)`,
+`.{1,}`, `[\s\S]+`, `\S+`, `\w+` and `[a-z0-9-]+`, while `prod-.+` and `.*lokxy.*` still narrow. The same
 test applies to `empty_selector` and to requirements.
 `empty_selector` matches a group with no matcher that narrows it. Only a positive matcher
 (`=`, `=~`) that is not a catch-all and does not accept the empty string narrows. Catch-alls,
@@ -444,18 +452,22 @@ Within that limit, parsing can still be expensive in two ways:
   a number, Loki takes the duration or bytes units and lexes the rest as an identifier, so
   `rate` written straight after `5m` costs the same as a bare `rate`.
 - **Regexes are compiled while parsing**, and counted repetitions expand: 1,000 matchers
-  `=~"(error|warn|info|debug|trace){500}"` (40 KB) take 390 ms and allocate 3.2 GB.
+  `=~"(error|warn|info|debug|trace){500}"` (40 KB) take 390 ms and allocate 3.2 GB; 500
+  of them peak at about 460 MB of heap and keep 280 MB while the query is held.
 
 Before parsing, Lokxy estimates the cost in one linear pass. It follows Loki's scanner on
 strings, char literals and comments, and errs high where they differ. It charges a fixed
 cost per selector, a cost per byte, the lexer's quadratic term, and the expanded size of
-every string as a regex, with weights measured against Loki's parser. The budget (about
+every string that may be compiled as a regex, with weights measured against Loki's
+parser. A string after `=` (`=`, `!=`, `|=`, `==`) is a literal and is not charged as a
+regex. Regexes are weighted for memory, not only CPU: the regex term alone caps a request
+at about one million expanded units, about 60 MB of heap. The budget (about
 300 ms of parsing) is per request: every selector of a `/series` call is checked against the shared
 budget before any of them is parsed, so a malformed first selector cannot hide a costly
 one. A request over budget is always rejected, before any rule runs. It is not treated as a parse error:
 with `on_parse_error: allow`, that would forward it past every query rule, and every
 backend would pay the same cost. In practice, one uncalled function name fits with up to
-about 30 KB of query after it, about 500 matchers like the one above fit, and a 100 KB
+about 30 KB of query after it, about 60 matchers like the one above fit, and a 100 KB
 query with neither uses well under a tenth of the budget. Moving such filters to the end
 of the query (`|~ "long regex" | duration > 10s`) makes them cheap.
 
@@ -469,7 +481,11 @@ are trivially bypassed. `X-Query-Tags` is set by clients and must never be used 
 `allow` condition for anything security-relevant; use it to target or exempt traffic for
 convenience only.
 
-`X-Scope-OrgID` is a natural tenant key, under the same trust caveat.
+`X-Scope-OrgID` is a natural tenant key, under the same trust caveat. Header values are
+compared exactly, and with multi-tenant queries enabled Loki reads `X-Scope-OrgID: prod|dev`
+as both tenants, so `values: [prod]` does not match it. To target a tenant wherever it
+appears, use `regex: '(.*\|)?prod(\|.*)?'`. To forbid multi-tenant queries, block
+`regex: '.*\|.*'`.
 
 ## Configuration
 

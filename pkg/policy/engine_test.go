@@ -569,6 +569,8 @@ func TestEmptySelectorIgnoresEmptyAcceptingMatchers(t *testing.T) {
 		`{app=~"\\w{1,}"}`:        ResultReject,
 		`{app=~"prod-.+"}`:        ResultPass,
 		`{app=~"[^q\\x00].*"}`:    ResultPass, // known limitation: misses both probes
+		`{app=~".*probe.*"}`:      ResultPass, // probes hold no readable word
+		`{app=~".*lokxy.*"}`:      ResultPass,
 	} {
 		require.Equal(t, want, e.Evaluate(qr(q)).Result, q)
 	}
@@ -839,6 +841,49 @@ func TestUnrouted(t *testing.T) {
 	require.Contains(t, d.Message(), "/prometheus/api/v1/query")
 	d = e.Evaluate(Request{Pattern: "/"})
 	require.Equal(t, ResultReject, d.Result)
+}
+
+func TestRequireSuppressesDefaultOnlyWhenContained(t *testing.T) {
+	cases := map[string]struct {
+		when  string
+		query string
+		want  Result
+	}{
+		"values, exact":         {`{name: service, values: [payments]}`, `{service="payments", namespace="p"}`, ResultPass},
+		"values, listed regex":  {`{name: service, values: [payments, billing]}`, `{service=~"payments|billing", namespace="p"}`, ResultPass},
+		"values, catch-all":     {`{name: service, values: [payments]}`, `{service=~".+", namespace="prod"}`, ResultReject},
+		"values, extra literal": {`{name: service, values: [payments]}`, `{service=~"payments|billing", namespace="p"}`, ResultReject},
+		"regex, literal":        {`{name: service, regex: "pay.*"}`, `{service="payments", namespace="p"}`, ResultPass},
+		"regex, open regex":     {`{name: service, regex: "pay.*"}`, `{service=~"pay.*", namespace="p"}`, ResultReject},
+		"presence, literal":     {`{name: service}`, `{service="a", namespace="p"}`, ResultPass},
+		"presence, catch-all":   {`{name: service}`, `{service=~".+", namespace="p"}`, ResultReject},
+		"presence, empty value": {`{name: service}`, `{service="", namespace="p"}`, ResultReject},
+		"absent":                {`{name: team, absent: true}`, `{namespace="p"}`, ResultPass},
+	}
+	for name, tc := range cases {
+		e := engine(t, "default_action: block", `
+  - name: ns
+    action: require_matcher
+    reason: r
+    when: [`+tc.when+`]
+    require: [{name: namespace}]`)
+		d := e.Evaluate(qr(tc.query))
+		require.Equal(t, tc.want, d.Result, name)
+		require.Empty(t, d.Warnings, name) // the requirement itself held; only the default may reject
+	}
+}
+
+func TestTenantListRegex(t *testing.T) {
+	// the RFC's pattern for X-Scope-OrgID lists (multi-tenant queries)
+	e := engine(t, "", `
+  - name: prod
+    action: block
+    enforcement: enforce
+    reason: r
+    when: [{source: header, name: X-Scope-OrgID, regex: '(.*\|)?prod(\|.*)?'}]`)
+	for v, want := range map[string]Result{"prod": ResultReject, "prod|dev": ResultReject, "dev|prod": ResultReject, "a|prod|b": ResultReject, "dev": ResultPass, "production": ResultPass} {
+		require.Equal(t, want, e.Evaluate(Request{Pattern: EndpointQueryRange, Queries: []string{`{a="b"}`}, Header: http.Header{"X-Scope-Orgid": {v}}}).Result, v)
+	}
 }
 
 func TestDefaultAction(t *testing.T) {

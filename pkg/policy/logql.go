@@ -59,9 +59,10 @@ const maxFormSize = 10 << 20
 // group is the set of matchers of one stream selector.
 type group []*labels.Matcher
 
-// catchAllProbes are values no real stream carries: a regex matching one reads
-// (nearly) every stream. One catches .+ (.+) .{1,} \S+ [^x]+, the other \w+ [a-z0-9]+.
-var catchAllProbes = []string{"\x00\x7f", "qzx0probe9lokxy"}
+// catchAllProbes are values no real stream carries, with no readable word in
+// them: a regex matching one reads (nearly) every stream. One catches .+ (.+)
+// .{1,} \S+ [^x]+, the other \w+ [a-z0-9]+.
+var catchAllProbes = []string{"\x00\x7f", "qzx0jvq9wkz"}
 
 // isCatchAll reports whether m selects (nearly) every stream: =~ matching a
 // probe, !="" or !~"". This is a heuristic, not regex equivalence.
@@ -184,7 +185,9 @@ const (
 	maxParseCost = 1_000_000_000
 	queryCost    = 5_000 // fixed cost of one parse, ~1.3 us
 	byteCost     = 16    // per byte of query, ~4 ns
-	regexCost    = 128   // per unit of expanded regex size, measured up to ~25 ns
+	// per unit of expanded regex size. CPU alone (~25 ns) would be ~100, but each
+	// unit also holds ~60 B of heap, so this caps a request at ~1M units (~60 MB).
+	regexCost = 1000
 )
 
 // tooCostly is the rejection reason for a request over maxParseCost.
@@ -227,7 +230,8 @@ func parseCost(q string, limit int) int {
 		switch c := q[i]; {
 		case c == '"' || c == '\'' || c == '`':
 			end, closed := skipQuoted(q, i)
-			if closed && c != '\'' { // '...' is a char literal, never a regex
+			// '...' is a char literal, and a string after = (=, !=, |=, ==) is a literal
+			if closed && c != '\'' && !strings.HasSuffix(strings.TrimRightFunc(q[:i], unicode.IsSpace), "=") {
 				cost += regexSize(q[i:end], (limit-cost)/regexCost+1) * regexCost
 			}
 			i = end

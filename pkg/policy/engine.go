@@ -282,7 +282,7 @@ rules:
 			if missing := r.missing(matchedGroups); len(missing) > 0 {
 				d.violate(r, missing)
 				fired.Outcome = OutcomeViolation
-			} else if coversAll && len(groups) > 0 {
+			} else if coversAll && len(groups) > 0 && r.contains(groups) {
 				accepted = true // zero groups (no query) checked nothing
 			}
 			d.FiredRules = append(d.FiredRules, fired)
@@ -407,24 +407,49 @@ func (c *compiledCond) applies(m *labels.Matcher) bool {
 	return m.Name == c.Name && (len(c.Types) == 0 || slices.Contains(c.Types, m.Type.String()))
 }
 
-// within reports whether m can only select listed values: = with a listed
-// value, or =~ made only of listed literals (a|b). Anything else may select more.
+// contains reports whether every group stays inside the rule's query
+// conditions, as an allow requires, so the rule may stand in for an allow and
+// suppress default_action: block. empty_selector and absent describe the
+// selector itself, so matching them is enough.
+func (r *compiledRule) contains(groups []group) bool {
+	for _, g := range groups {
+		for i := range r.when {
+			c := &r.when[i]
+			if c.Source == SourceQuery && !c.EmptySelector && !c.Absent && !slices.ContainsFunc(g, c.within) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// within reports whether m can only select values c accepts: = with such a
+// value, or =~ made only of such literals (a|b). Anything else may select more.
 func (c *compiledCond) within(m *labels.Matcher) bool {
 	if !c.applies(m) {
 		return false
 	}
 	switch m.Type {
 	case labels.MatchEqual:
-		return slices.Contains(c.Values, m.Value)
+		return c.accepts(m.Value)
 	case labels.MatchRegexp:
 		for part := range strings.SplitSeq(m.Value, "|") {
-			if regexp.QuoteMeta(part) != part || !slices.Contains(c.Values, part) {
+			if regexp.QuoteMeta(part) != part || !c.accepts(part) {
 				return false
 			}
 		}
 		return true
 	}
 	return false
+}
+
+// accepts reports whether a stream with label value v is inside c: a listed
+// value, or else a non-empty value (the label is present) matching the regex.
+func (c *compiledCond) accepts(v string) bool {
+	if len(c.Values) > 0 {
+		return slices.Contains(c.Values, v)
+	}
+	return v != "" && (c.re == nil || c.re.MatchString(v))
 }
 
 // allAccept reports whether every matcher on the label, whatever its type, accepts v.
