@@ -383,6 +383,11 @@ func TestDefaultAction(t *testing.T) {
 	// a matching rule (even one that passes) suppresses the default
 	require.Equal(t, ResultPass, e.Evaluate(qr(`{service="payments", namespace="p"}`)).Result)
 
+	// metadata endpoints are outside the default set and are never default-blocked
+	for _, p := range []string{EndpointLabels, EndpointIndexVolume, EndpointDetectedFields, EndpointPatterns} {
+		require.Equal(t, ResultPass, e.Evaluate(Request{Pattern: p, Queries: []string{`{app="x"}`}}).Result, p)
+	}
+
 	// default reason fallback
 	d = engine(t, "default_action: block", "").Evaluate(qr(`{a="b"}`))
 	require.Contains(t, d.Message(), DefaultReason)

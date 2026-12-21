@@ -126,10 +126,8 @@ type compiledCond struct {
 
 type compiledRule struct {
 	Rule
-	endpoints []string
-	when      []compiledCond
-	hasQuery  bool
-	require   []Requirement
+	when     []compiledCond
+	hasQuery bool
 }
 
 // Engine is an immutable compiled rule set; Evaluate is safe for concurrent use.
@@ -156,7 +154,7 @@ func Compile(cfg Config) (*Engine, error) {
 	}
 	e := &Engine{cfg: cfg, rules: make([]compiledRule, 0, len(cfg.Rules))}
 	for _, r := range cfg.Rules {
-		cr := compiledRule{Rule: r, endpoints: r.Endpoints, require: r.Require}
+		cr := compiledRule{Rule: r}
 		for _, c := range r.When {
 			cc := compiledCond{Condition: c}
 			if c.Regex != "" {
@@ -214,18 +212,16 @@ func (e *Engine) Evaluate(req Request) Decision {
 	}
 
 	var d Decision
-	matched := false
 rules:
 	for i := range e.rules {
 		r := &e.rules[i]
-		if !slices.Contains(r.endpoints, req.Pattern) {
+		if !slices.Contains(r.Endpoints, req.Pattern) {
 			continue
 		}
 		var matchedGroups []group
 		if !r.matches(req.Header, tags, groups, &matchedGroups) {
 			continue
 		}
-		matched = true
 		fired := FiredRule{Name: r.Name, Action: r.Action, Enforcement: r.Enforcement, Outcome: OutcomeAllowed}
 
 		switch r.Action {
@@ -248,7 +244,8 @@ rules:
 		}
 	}
 
-	if !matched && e.cfg.DefaultAction == ModeBlock {
+	// default_action only covers the default endpoint set so metadata endpoints (Drilldown) keep working.
+	if len(d.FiredRules) == 0 && e.cfg.DefaultAction == ModeBlock && slices.Contains(DefaultEndpoints, req.Pattern) {
 		d.Violations = append(d.Violations, Violation{Enforcement: EnforcementEnforce, Reason: e.cfg.DefaultReason})
 	}
 
@@ -361,7 +358,7 @@ func (c *compiledCond) matchGroup(g group) bool {
 func (r *compiledRule) missing(groups []group) []string {
 	var out []string
 	for _, g := range groups {
-		for _, q := range r.require {
+		for _, q := range r.Require {
 			if satisfies(g, q) || slices.Contains(out, q.Name) {
 				continue
 			}
