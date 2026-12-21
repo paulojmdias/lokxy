@@ -186,7 +186,7 @@ func HandleLokiDetectedFields(ctx context.Context, w http.ResponseWriter, result
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Label < out[j].Label })
 
-	resp := LokiDetectedFieldsOut{Fields: out, Limit: limit}
+	resp := LokiDetectedFieldsOut{Fields: applyLimit(out, limit), Limit: limit}
 	w.Header().Set("Content-Type", "application/json")
 
 	_, encSpan := traces.CreateSpan(ctx, "detected_fields.encode_response")
@@ -196,6 +196,14 @@ func HandleLokiDetectedFields(ctx context.Context, w http.ResponseWriter, result
 		level.Error(logger).Log("msg", "failed to encode detected_fields response", "err", err)
 	}
 	encSpan.End()
+}
+
+// applyLimit cuts a merged list to the limit, which each backend applied only to its own results.
+func applyLimit[T any](items []T, limit *int) []T {
+	if limit != nil && *limit >= 0 && len(items) > *limit {
+		return items[:*limit]
+	}
+	return items
 }
 
 // HandleLokiDetectedFieldValues merges the distinct values of a given detected field.
@@ -275,7 +283,7 @@ func HandleLokiDetectedFieldValues(ctx context.Context, w http.ResponseWriter, r
 	sort.Strings(values)
 
 	// Use the field name from the URL/router (fieldName) for the output
-	resp := LokiDetectedFieldValuesResponse{Field: fieldName, Values: values, Limit: limit}
+	resp := LokiDetectedFieldValuesResponse{Field: fieldName, Values: applyLimit(values, limit), Limit: limit}
 	w.Header().Set("Content-Type", "application/json")
 
 	_, encSpan := traces.CreateSpan(ctx, "detected_field_values.encode_response")

@@ -161,6 +161,37 @@ func TestDetectedFieldValues_MergeAcrossBackends(t *testing.T) {
 	require.JSONEq(t, `{"field":"job","values":["api","scheduler","worker"],"limit":1000}`, w.Body.String())
 }
 
+func TestDetectedFields_LimitAppliesToMergedResult(t *testing.T) {
+	backends := func(bodies ...string) <-chan *proxyresponse.BackendResponse {
+		results := make(chan *proxyresponse.BackendResponse, len(bodies))
+		for _, body := range bodies {
+			rec := httptest.NewRecorder()
+			rec.WriteString(body)
+			results <- wrapResponse(rec.Result())
+		}
+		close(results)
+		return results
+	}
+
+	w := httptest.NewRecorder()
+	HandleLokiDetectedFieldValues(t.Context(), w, backends(
+		`{"limit":2,"values":["d","a"]}`,
+		`{"limit":2,"values":["c","b"]}`,
+	), "job", log.NewNopLogger())
+	require.JSONEq(t, `{"field":"job","values":["a","b"],"limit":2}`, w.Body.String())
+
+	w = httptest.NewRecorder()
+	HandleLokiDetectedFields(t.Context(), w, backends(
+		`{"limit":2,"fields":[{"label":"d","type":"string","cardinality":1,"parsers":null},{"label":"a","type":"string","cardinality":1,"parsers":null}]}`,
+		`{"limit":2,"fields":[{"label":"c","type":"string","cardinality":1,"parsers":null},{"label":"b","type":"string","cardinality":1,"parsers":null}]}`,
+	), nil, log.NewNopLogger())
+	var out LokiDetectedFieldsOut
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &out))
+	require.Len(t, out.Fields, 2)
+	require.Equal(t, "a", out.Fields[0].Label)
+	require.Equal(t, "b", out.Fields[1].Label)
+}
+
 func TestDetectedFieldValues_InvalidJSONAndReaderErr(t *testing.T) {
 	logger := log.NewNopLogger()
 	fieldName := "env"
