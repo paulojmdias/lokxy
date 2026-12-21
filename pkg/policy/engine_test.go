@@ -130,6 +130,27 @@ func TestMissingCollectsAll(t *testing.T) {
 		d.Message())
 }
 
+func TestMissingFollowsRequirementOrder(t *testing.T) {
+	rules := `
+  - name: r
+    action: require_matcher
+    enforcement: enforce
+    reason: need labels
+    require: [{name: cluster}, {name: namespace}, {name: app}]
+`
+	// first selector lacks namespace, second lacks cluster: requirement order wins
+	d := engine(t, "", rules).Evaluate(qr(`rate({cluster="c", app="a"}[5m]) / rate({namespace="n", app="a"}[5m])`))
+	require.Equal(t, ResultReject, d.Result)
+	require.Equal(t, []string{"cluster", "namespace"}, d.Violations[0].Missing)
+
+	// a label listed twice is reported once
+	dup := `
+  - {name: r, action: require_matcher, enforcement: enforce, reason: x, require: [{name: ns}, {name: ns, types: ["="]}]}
+`
+	d = engine(t, "", dup).Evaluate(qr(`{a="b"}`))
+	require.Equal(t, []string{"ns"}, d.Violations[0].Missing)
+}
+
 func TestWarnBlockBeforeEnforceStillRejects(t *testing.T) {
 	rules := `
   - name: soft
@@ -629,6 +650,23 @@ func TestQueryParsedOnlyWhenNeeded(t *testing.T) {
 	// require_matcher and query conditions parse
 	d = engine(t, "", reqNS).Evaluate(bad)
 	require.Equal(t, ResultParseError, d.Result)
+}
+
+func TestDefaultBlockForcesParsing(t *testing.T) {
+	bad := qr(`{a=`)
+	// no rule reads the query, but default_action: block only applies to queries that parse
+	d := engine(t, "default_action: block", "").Evaluate(bad)
+	require.Equal(t, ResultParseError, d.Result)
+	require.Error(t, d.ParseErr)
+
+	// same outcome once a query rule covers the endpoint
+	d = engine(t, "default_action: block", emptySel).Evaluate(bad)
+	require.Equal(t, ResultParseError, d.Result)
+
+	// metadata endpoints are outside the default set: still not parsed
+	d = engine(t, "default_action: block", "").Evaluate(Request{Pattern: EndpointLabels, Queries: []string{`{a=`}})
+	require.Equal(t, ResultPass, d.Result)
+	require.NoError(t, d.ParseErr)
 }
 
 func TestEngineSnapshotsDefaultEndpoints(t *testing.T) {

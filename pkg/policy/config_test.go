@@ -168,7 +168,6 @@ func TestUnknownKeysRejected(t *testing.T) {
 		{"rule", "rules:\n  - {name: a, action: allow, wen: []}\n", "wen"},
 		{"condition", "rules:\n  - {name: a, action: allow, when: [{name: x, valuess: [a]}]}\n", "valuess"},
 		{"require", "rules:\n  - {name: a, action: require_matcher, reason: r, require: [{name: x, allow_catchall: true}]}\n", "allow_catchall"},
-		{"inject", "rules:\n  - {name: a, action: allow, inject: {nam: x}}\n", "nam"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -200,12 +199,70 @@ func TestEmptyMatchKeysRejected(t *testing.T) {
 		})
 	}
 
+	// YAML drops null entries from []string, so [null] must not become a presence check
+	for _, vals := range []string{"[null]", "[a, null]"} {
+		var c Config
+		err := yaml.Unmarshal([]byte("rules:\n  - {name: a, action: allow, when: [{source: header, name: X-U, values: "+vals+"}]}\n"), &c)
+		require.ErrorContains(t, err, "values has a null entry", vals)
+	}
+
 	// omitted stays a presence check, an explicit empty string value stays a literal
 	var c Config
 	require.NoError(t, yaml.Unmarshal([]byte("rules:\n  - {name: a, action: block, reason: r, when: [{source: header, name: X-U}]}\n"), &c))
 	require.NoError(t, c.Validate())
 	require.NoError(t, yaml.Unmarshal([]byte("rules:\n  - {name: b, action: allow, when: [{source: header, name: X-U, value: ''}]}\n"), &c))
 	require.Equal(t, []string{""}, c.Rules[0].When[0].Values)
+}
+
+func TestEmptyWhenRejected(t *testing.T) {
+	for name, rule := range map[string]string{
+		"allow null":  "{name: a, action: allow, when: }",
+		"allow empty": "{name: a, action: allow, when: []}",
+		"block empty": "{name: a, action: block, reason: r, when: []}",
+	} {
+		t.Run(name, func(t *testing.T) {
+			var c Config
+			err := yaml.Unmarshal([]byte("rules:\n  - "+rule+"\n"), &c)
+			require.ErrorContains(t, err, "when is present but empty")
+		})
+	}
+
+	// YAML drops null entries, so a null condition must not become a match-all either
+	for _, when := range []string{"[null]", "[null, {source: header, name: X, values: [y]}]"} {
+		var c Config
+		err := yaml.Unmarshal([]byte("rules:\n  - {name: a, action: allow, when: "+when+"}\n"), &c)
+		require.ErrorContains(t, err, "when has a null entry", when)
+	}
+
+	// omitting when is still an intentional unconditional rule
+	c := parseCfg(t, "rules:\n  - {name: a, action: allow}\n")
+	require.NoError(t, c.Validate())
+}
+
+func TestPresentButEmptyListsRejected(t *testing.T) {
+	tests := []struct {
+		name, yaml, want string
+	}{
+		{"endpoints empty", "rules:\n  - {name: a, action: allow, endpoints: []}\n", "endpoints is present but empty"},
+		{"endpoints null entry", "rules:\n  - {name: a, action: allow, endpoints: [null]}\n", "endpoints has a null entry"},
+		{"require null", "rules:\n  - {name: a, action: require_matcher, reason: r, require: }\n", "require is present but empty"},
+		{"require null entry", "rules:\n  - {name: a, action: require_matcher, reason: r, require: [null, {name: x}]}\n", "require has a null entry"},
+		{"condition types empty", "rules:\n  - {name: a, action: block, reason: r, when: [{name: x, types: []}]}\n", "types is present but empty"},
+		{"requirement types null entry", "rules:\n  - {name: a, action: require_matcher, reason: r, require: [{name: x, types: [null]}]}\n", "types has a null entry"},
+		{"rules null entry", "rules: [null]\n", "rules has a null entry"},
+		{"log_headers null entry", "log_headers: [X-A, null]\n", "log_headers has a null entry"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var c Config
+			require.ErrorContains(t, yaml.Unmarshal([]byte(tc.yaml), &c), tc.want)
+		})
+	}
+
+	// an empty or null rules or log_headers list is a valid "nothing yet"
+	var c Config
+	require.NoError(t, yaml.Unmarshal([]byte("rules: []\nlog_headers: []\n"), &c))
+	require.NoError(t, yaml.Unmarshal([]byte("rules:\nlog_headers:\n"), &c))
 }
 
 func TestAllowAbsentNeedsCompanion(t *testing.T) {

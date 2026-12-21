@@ -86,8 +86,11 @@ func (c *Condition) UnmarshalYAML(unmarshal func(any) error) error {
 	if err != nil {
 		return err
 	}
-	if err := rejectEmptyMatchKeys(raw); err != nil {
+	if err := checkPresent(raw, false, "values", "types", "value", "regex"); err != nil {
 		return err
+	}
+	if raw["regex"] == "" {
+		return errors.New("regex is present but empty: omit it instead")
 	}
 	type plain Condition // drops the method set to avoid recursion
 	aux := struct {
@@ -107,17 +110,24 @@ func (c *Condition) UnmarshalYAML(unmarshal func(any) error) error {
 	return nil
 }
 
-// rejectEmptyMatchKeys fails when values, value or regex is present but empty.
-// Omitted, they mean "any value" (a presence check); an empty list or null would
-// silently become that, and on an allow rule exempt everyone sending the header.
-func rejectEmptyMatchKeys(raw map[string]any) error {
-	for _, k := range []string{"values", "value", "regex"} {
+// checkPresent guards against YAML that silently widens a rule. A key that is
+// omitted gets its documented default, but a key that is present must say
+// something: null or an empty list (unless allowEmpty, where they mean the same
+// as omitting the key) or a null entry (YAML drops those when decoding into a
+// slice) would quietly turn into that default, for example an allow rule's
+// `when: []` into allow-everything.
+func checkPresent(raw map[string]any, allowEmpty bool, keys ...string) error {
+	for _, k := range keys {
 		v, ok := raw[k]
 		if !ok {
 			continue
 		}
-		if list, isList := v.([]any); v == nil || (isList && len(list) == 0) || (k == "regex" && v == "") {
-			return fmt.Errorf("%s is present but empty: omit it to match any value", k)
+		list, isList := v.([]any)
+		if !allowEmpty && (v == nil || (isList && len(list) == 0)) {
+			return fmt.Errorf("%s is present but empty: omit it instead", k)
+		}
+		if slices.ContainsFunc(list, func(e any) bool { return e == nil }) {
+			return fmt.Errorf("%s has a null entry", k)
 		}
 	}
 	return nil
@@ -127,37 +137,40 @@ func rejectEmptyMatchKeys(raw map[string]any) error {
 // allow rule into allow-everything under a non-strict YAML loader.
 func (c *Config) UnmarshalYAML(unmarshal func(any) error) error {
 	type plain Config
-	if _, err := checkKeys(unmarshal, Config{}); err != nil {
+	raw, err := checkKeys(unmarshal, Config{})
+	if err != nil {
+		return err
+	}
+	if err := checkPresent(raw, true, "rules", "log_headers"); err != nil {
 		return err
 	}
 	return unmarshal((*plain)(c))
 }
 
-// UnmarshalYAML rejects unknown keys.
+// UnmarshalYAML rejects unknown keys and present but empty lists (see checkPresent).
 func (r *Rule) UnmarshalYAML(unmarshal func(any) error) error {
 	type plain Rule
-	if _, err := checkKeys(unmarshal, Rule{}); err != nil {
+	raw, err := checkKeys(unmarshal, Rule{})
+	if err != nil {
+		return err
+	}
+	if err := checkPresent(raw, false, "when", "endpoints", "require"); err != nil {
 		return err
 	}
 	return unmarshal((*plain)(r))
 }
 
-// UnmarshalYAML rejects unknown keys.
+// UnmarshalYAML rejects unknown keys and present but empty lists (see checkPresent).
 func (q *Requirement) UnmarshalYAML(unmarshal func(any) error) error {
 	type plain Requirement
-	if _, err := checkKeys(unmarshal, Requirement{}); err != nil {
+	raw, err := checkKeys(unmarshal, Requirement{})
+	if err != nil {
+		return err
+	}
+	if err := checkPresent(raw, false, "types"); err != nil {
 		return err
 	}
 	return unmarshal((*plain)(q))
-}
-
-// UnmarshalYAML rejects unknown keys.
-func (i *Injection) UnmarshalYAML(unmarshal func(any) error) error {
-	type plain Injection
-	if _, err := checkKeys(unmarshal, Injection{}); err != nil {
-		return err
-	}
-	return unmarshal((*plain)(i))
 }
 
 // checkKeys fails if the YAML mapping has a key that is not a yaml tag of v's

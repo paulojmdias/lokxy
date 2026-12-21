@@ -140,7 +140,8 @@ type Engine struct {
 	hasTag bool
 	// defaults snapshots DefaultEndpoints so later changes to the exported slice cannot affect a compiled engine.
 	defaults []string
-	// needsQuery marks the endpoints where some rule reads the parsed query.
+	// needsQuery marks the endpoints where the parsed query matters: a rule reads it,
+	// or default_action: block applies there (it only applies to queries that parse).
 	needsQuery map[string]bool
 }
 
@@ -196,6 +197,11 @@ func Compile(cfg Config) (*Engine, error) {
 			}
 		}
 		e.rules = append(e.rules, cr)
+	}
+	if cfg.DefaultAction == ModeBlock {
+		for _, ep := range e.defaults {
+			e.needsQuery[ep] = true
+		}
 	}
 	return e, nil
 }
@@ -432,11 +438,11 @@ func (c *compiledCond) allAccept(g group, v string) bool {
 // in requirement order and without duplicates.
 func (r *compiledRule) missing(groups []group) []string {
 	var out []string
-	for _, g := range groups {
-		for _, q := range r.Require {
-			if satisfies(g, q) || slices.Contains(out, q.Name) {
-				continue
-			}
+	for _, q := range r.Require {
+		if slices.Contains(out, q.Name) {
+			continue
+		}
+		if slices.ContainsFunc(groups, func(g group) bool { return !satisfies(g, q) }) {
 			out = append(out, q.Name)
 		}
 	}

@@ -330,7 +330,7 @@ opt into rejection per rule. `allow` and `inject_matcher` ignore `enforcement`.
 ```
 
 Each line starts with the rule name, then `reason`, then for `require_matcher` the
-missing labels, then `docs_url` when set.
+missing labels in `require` order, then `docs_url` when set.
 
 **Warnings** are added to the `warnings[]` field of the merged response, using the same
 path as downgraded server-group errors, so Grafana shows them above the results:
@@ -399,8 +399,10 @@ model, such as `/prometheus/api/v1/*` or future Loki APIs. The top-level
 ### Parse errors
 
 A query that Lokxy cannot parse is handled by `on_parse_error`. Lokxy parses a query only
-when it is needed: an applicable rule has a query condition or is a `require_matcher`, or
-`on_parse_error` is `block`. A request whose endpoint no rule reads is forwarded without
+when it is needed: an applicable rule has a query condition or is a `require_matcher`,
+`on_parse_error` is `block`, or `default_action` is `block` on a default endpoint (it only
+applies to queries that parse, so a malformed query gets the same outcome whether or not a
+rule reads that endpoint). A request whose endpoint no rule reads is forwarded without
 parsing, because parsing dominates the cost of an evaluation.
 
 - `allow` (default): forward, log a warning, count it in metrics. Lokxy's vendored parser
@@ -556,10 +558,13 @@ snapshot stays active. Checks:
   bare `name` would also match broader selectors and skip every later rule. `absent` in an
   `allow` rule needs another query condition with `values`, since `absent` alone also fires
   on `{}` and `{app=~".+"}`.
-- `values`, `value` and `regex` are either omitted (any value: a presence check for headers
-  and tags) or non-empty. An explicit empty list, null or empty `regex` is rejected, because
-  it would silently become a presence check and, on an `allow` rule, exempt everyone sending
-  the header.
+- A key is either omitted, and gets its documented default, or says something. `when`,
+  `endpoints`, `require`, `values`, `value`, `regex` and `types` reject null, an empty list
+  or an empty `regex`; every list rejects null entries, which YAML would otherwise drop.
+  Otherwise `when: []` or `when: [null]` would silently make an `allow` rule
+  unconditional, `values: []` would turn a header condition into a presence check, and
+  `endpoints: []` would fall back to the default set. `rules` and `log_headers` may be
+  empty.
 - `require` is set only, and always, on `require_matcher`; `inject` likewise for
   `inject_matcher`.
 - `endpoints` only contains known route patterns.
