@@ -134,6 +134,12 @@ func TestWarnMode(t *testing.T) {
 	d := engine(t, "", rules).Evaluate(qr(`{a="b"}`))
 	require.Equal(t, ResultWarn, d.Result)
 	require.Equal(t, []string{"lokxy policy soft (warn): please add namespace (missing: namespace)"}, d.Warnings)
+
+	rules = `
+  - {name: docs, action: block, reason: why, docs_url: "https://d.example"}
+`
+	d = engine(t, "", rules).Evaluate(qr(`{a="b"}`))
+	require.Equal(t, []string{"lokxy policy docs (warn): why. See https://d.example"}, d.Warnings)
 	require.False(t, d.Rejected())
 }
 
@@ -360,6 +366,36 @@ func TestParseError(t *testing.T) {
 			require.Contains(t, d.Message(), d.ParseErr.Error())
 		}
 	}
+}
+
+func TestParseErrorStillRunsHeaderRules(t *testing.T) {
+	rules := `
+  - {name: blocked-user, action: block, enforcement: enforce, reason: nope, when: [{source: header, name: X-User, values: [mallory]}]}
+  - {name: warn-tag, action: block, reason: soft, when: [{source: query_tag, name: src}]}
+` + emptySel
+	e := engine(t, "default_action: block", rules)
+	req := func(user, tags string) Request {
+		h := http.Header{}
+		if user != "" {
+			h.Set("X-User", user)
+		}
+		if tags != "" {
+			h.Set("X-Query-Tags", tags)
+		}
+		return Request{Pattern: EndpointQueryRange, Queries: []string{`{a=`}, Header: h}
+	}
+	d := e.Evaluate(req("mallory", ""))
+	require.Equal(t, ResultReject, d.Result)
+	require.Error(t, d.ParseErr)
+	require.Contains(t, d.Message(), "blocked-user")
+
+	d = e.Evaluate(req("alice", "src=x"))
+	require.Equal(t, ResultParseError, d.Result, "warn only: forwarded")
+	require.Len(t, d.Warnings, 1)
+
+	d = e.Evaluate(req("alice", ""))
+	require.Equal(t, ResultParseError, d.Result, "query rules skipped, default_action not applied")
+	require.Empty(t, d.Violations)
 }
 
 func TestUnrouted(t *testing.T) {

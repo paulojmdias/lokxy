@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
 
@@ -88,13 +89,23 @@ func parseGroups(query string) ([]group, error) {
 	return groups, nil
 }
 
+// isFormBody mirrors net/http's ParseForm: only urlencoded bodies are read.
+func isFormBody(r *http.Request) bool {
+	if r.Body == nil || r.Body == http.NoBody {
+		return false
+	}
+	mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	return mt == "application/x-www-form-urlencoded"
+}
+
 // ExtractQueries returns the LogQL strings carried by r for the route
 // pattern: every match[] value for /series, otherwise query. GET reads the
-// URL; POST also reads the form body, which is restored on r.Body. An absent
+// URL; POST also reads an application/x-www-form-urlencoded body, which is
+// restored on r.Body (other bodies are left untouched). An absent
 // parameter yields no queries.
 func ExtractQueries(r *http.Request, pattern string) ([]string, error) {
 	vals := r.URL.Query()
-	if r.Method == http.MethodPost && r.Body != nil && r.Body != http.NoBody {
+	if r.Method == http.MethodPost && isFormBody(r) {
 		body, err := io.ReadAll(r.Body)
 		_ = r.Body.Close()
 		r.Body = io.NopCloser(bytes.NewReader(body))

@@ -51,6 +51,9 @@ func TestParseGroups(t *testing.T) {
 		{`sum(rate({a="b"}[5m])) / rate({}[1m])`, 2, false},
 		{`{a="b"} |= "x"`, 1, false},
 		{`{a=`, 0, true},
+		// parse fine, but MatcherGroups reports the deferred AST error
+		{`quantile_over_time({a="b"}[5m])`, 0, true},
+		{`rate({a="b"}[5m]) + 1e999`, 0, true},
 	}
 	for _, tc := range tests {
 		g, err := parseGroups(tc.q)
@@ -92,9 +95,19 @@ func TestExtractQueries(t *testing.T) {
 			return r
 		}, EndpointQueryRange, []string{`{a="b"}`}},
 		{"post with url and body", func() *http.Request {
-			return httptest.NewRequest(http.MethodPost, "/x?match[]="+url.QueryEscape(`{u="1"}`),
+			r := httptest.NewRequest(http.MethodPost, "/x?match[]="+url.QueryEscape(`{u="1"}`),
 				strings.NewReader(url.Values{"match[]": {`{b="2"}`}}.Encode()))
+			r.Header.Set("Content-Type", "application/x-www-form-urlencoded; charset=utf-8")
+			return r
 		}, EndpointSeries, []string{`{u="1"}`, `{b="2"}`}},
+		{"post json body ignored", func() *http.Request {
+			r := httptest.NewRequest(http.MethodPost, "/x?query="+url.QueryEscape(`{a="b"}`), strings.NewReader(`{"query":"100%"}`))
+			r.Header.Set("Content-Type", "application/json")
+			return r
+		}, EndpointQuery, []string{`{a="b"}`}},
+		{"post no content type ignored", func() *http.Request {
+			return httptest.NewRequest(http.MethodPost, "/x", strings.NewReader(form))
+		}, EndpointQuery, nil},
 		{"post no body", func() *http.Request {
 			return httptest.NewRequest(http.MethodPost, "/x?query="+url.QueryEscape(`{a="b"}`), nil)
 		}, EndpointQuery, []string{`{a="b"}`}},
@@ -111,6 +124,7 @@ func TestExtractQueries(t *testing.T) {
 func TestExtractQueriesRestoresBody(t *testing.T) {
 	form := url.Values{"query": {`{a="b"}`}, "start": {"1"}}.Encode()
 	r := httptest.NewRequest(http.MethodPost, "/x", strings.NewReader(form))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	_, err := ExtractQueries(r, EndpointQueryRange)
 	require.NoError(t, err)
 	b, err := io.ReadAll(r.Body)
@@ -124,10 +138,12 @@ func (errReader) Read([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }
 
 func TestExtractQueriesErrors(t *testing.T) {
 	r := httptest.NewRequest(http.MethodPost, "/x", errReader{})
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	_, err := ExtractQueries(r, EndpointQuery)
 	require.Error(t, err)
 
 	r = httptest.NewRequest(http.MethodPost, "/x", strings.NewReader("query=%zz"))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	_, err = ExtractQueries(r, EndpointQuery)
 	require.Error(t, err)
 }

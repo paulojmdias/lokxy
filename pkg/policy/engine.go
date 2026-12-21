@@ -103,6 +103,9 @@ func (v Violation) warning() string {
 	if len(v.Missing) > 0 {
 		s += " (missing: " + strings.Join(v.Missing, ", ") + ")"
 	}
+	if v.DocsURL != "" {
+		s += ". See " + v.DocsURL
+	}
 	return s
 }
 
@@ -121,7 +124,6 @@ type compiledCond struct {
 	header string // canonical header name
 	tag    string // lower-cased tag key
 	re     *regexp.Regexp
-	types  []labels.MatchType
 }
 
 type compiledRule struct {
@@ -135,11 +137,6 @@ type Engine struct {
 	cfg    Config
 	rules  []compiledRule
 	hasTag bool
-}
-
-var matchTypeOf = map[string]labels.MatchType{
-	"=": labels.MatchEqual, "!=": labels.MatchNotEqual,
-	"=~": labels.MatchRegexp, "!~": labels.MatchNotRegexp,
 }
 
 // Compile validates cfg and compiles every regex and condition once.
@@ -159,9 +156,6 @@ func Compile(cfg Config) (*Engine, error) {
 			cc := compiledCond{Condition: c}
 			if c.Regex != "" {
 				cc.re = regexp.MustCompile("^(?:" + c.Regex + ")$") // validated above
-			}
-			for _, t := range c.Types {
-				cc.types = append(cc.types, matchTypeOf[t])
 			}
 			switch c.Source {
 			case SourceHeader:
@@ -193,15 +187,20 @@ func (e *Engine) Evaluate(req Request) Decision {
 	}
 
 	var groups []group
+	var parseErr error
 	for _, q := range req.Queries {
 		g, err := parseGroups(q)
 		if err != nil {
-			d := Decision{Result: ResultParseError, ParseErr: err}
 			if e.cfg.OnParseError == ModeBlock {
-				d.Result = ResultReject
-				d.Violations = []Violation{{Enforcement: EnforcementEnforce, Reason: "cannot parse query: " + err.Error()}}
+				return Decision{
+					Result:     ResultReject,
+					ParseErr:   err,
+					Violations: []Violation{{Enforcement: EnforcementEnforce, Reason: "cannot parse query: " + err.Error()}},
+				}
 			}
-			return d
+			// No groups: query conditions cannot match, header and query_tag rules still run.
+			parseErr, groups = err, nil
+			break
 		}
 		groups = append(groups, g...)
 	}
@@ -211,7 +210,7 @@ func (e *Engine) Evaluate(req Request) Decision {
 		tags = parseQueryTags(req.Header)
 	}
 
-	var d Decision
+	d := Decision{ParseErr: parseErr}
 rules:
 	for i := range e.rules {
 		r := &e.rules[i]
@@ -245,7 +244,7 @@ rules:
 	}
 
 	// default_action only covers the default endpoint set so metadata endpoints (Drilldown) keep working.
-	if len(d.FiredRules) == 0 && e.cfg.DefaultAction == ModeBlock && slices.Contains(DefaultEndpoints, req.Pattern) {
+	if parseErr == nil && len(d.FiredRules) == 0 && e.cfg.DefaultAction == ModeBlock && slices.Contains(DefaultEndpoints, req.Pattern) {
 		d.Violations = append(d.Violations, Violation{Enforcement: EnforcementEnforce, Reason: e.cfg.DefaultReason})
 	}
 
@@ -259,6 +258,8 @@ rules:
 	}
 	if d.Result == ResultReject {
 		d.Warnings = nil
+	} else if parseErr != nil {
+		d.Result = ResultParseError
 	}
 	return d
 }
@@ -334,7 +335,7 @@ func (c *compiledCond) matchGroup(g group) bool {
 		return slices.IndexFunc(g, func(m *labels.Matcher) bool { return m.Name == c.Name }) < 0
 	}
 	for _, m := range g {
-		if m.Name != c.Name || (len(c.types) > 0 && !slices.Contains(c.types, m.Type)) {
+		if m.Name != c.Name || (len(c.Types) > 0 && !slices.Contains(c.Types, m.Type.String())) {
 			continue
 		}
 		switch {
