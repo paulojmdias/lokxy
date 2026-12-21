@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -720,15 +721,9 @@ func TestEmptyQueryFollowsOnParseError(t *testing.T) {
 	require.Equal(t, ResultPass, d.Result)
 }
 
-func TestValidateCachesRegex(t *testing.T) {
+func TestValidateRebuildsRegex(t *testing.T) {
 	c := parseCfg(t, "rules:\n  - {name: r, action: block, enforcement: enforce, reason: x, when: [{name: b, regex: 'pro.*'}]}\n")
 	require.NoError(t, c.Validate())
-	require.NotNil(t, c.Rules[0].When[0].re)
-
-	// a second Validate with the same Regex reuses the compiled regex
-	re := c.Rules[0].When[0].re
-	require.NoError(t, c.Validate())
-	require.Same(t, re, c.Rules[0].When[0].re)
 
 	// a regex changed after an earlier Validate is recompiled, not served stale
 	c.Rules[0].When[0].Regex = "dev"
@@ -746,6 +741,14 @@ func TestValidateCachesRegex(t *testing.T) {
 	c.Rules[0].When[0].Regex = ""
 	require.NoError(t, c.Validate())
 	require.Nil(t, c.Rules[0].When[0].re)
+}
+
+func TestSeriesMatchDeduplicated(t *testing.T) {
+	q := url.QueryEscape(`{a="b"}`)
+	r := httptest.NewRequest(http.MethodGet, "/x?match[]="+q+"&match="+q+"&match[]="+q+"&match[]=", nil)
+	qs, err := ExtractQueries(r, EndpointSeries)
+	require.NoError(t, err)
+	require.Equal(t, []string{`{a="b"}`, ""}, qs)
 }
 
 func TestUnrouted(t *testing.T) {

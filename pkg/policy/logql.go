@@ -8,6 +8,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"slices"
 
 	"github.com/grafana/loki/v3/pkg/logql/syntax"
 	"github.com/prometheus/prometheus/model/labels"
@@ -153,8 +154,12 @@ func ExtractQueries(r *http.Request, pattern string) ([]string, error) {
 		return nil, nil
 	}
 	var out []string
-	for _, k := range []string{"match[]", "match"} { // Loki accepts both
-		out = append(out, vals[k]...)
+	for _, k := range []string{"match[]", "match"} { // Loki accepts both and deduplicates them
+		for _, q := range vals[k] {
+			if !slices.Contains(out, q) {
+				out = append(out, q)
+			}
+		}
 	}
 	if len(out) == 0 {
 		out = []string{"{}"} // Loki reads a series call with no match as {}

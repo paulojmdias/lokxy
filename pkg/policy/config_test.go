@@ -276,6 +276,66 @@ func TestPresentButEmptyListsRejected(t *testing.T) {
 	require.NoError(t, yaml.Unmarshal([]byte("rules:\nlog_headers:\n"), &c))
 }
 
+func TestNullAndEmptyScalarsRejected(t *testing.T) {
+	tests := []struct {
+		name, yaml, want string
+	}{
+		{"null absent", "rules:\n  - {name: a, action: block, reason: r, when: [{name: team, absent: }]}\n", "absent is present but empty"},
+		{"null empty_selector", "rules:\n  - {name: a, action: block, reason: r, when: [{empty_selector: ~}]}\n", "empty_selector is present but empty"},
+		{"null enforcement", "rules:\n  - {name: a, action: block, reason: r, enforcement: }\n", "enforcement is present but empty"},
+		{"empty enforcement", "rules:\n  - {name: a, action: block, reason: r, enforcement: ''}\n", "enforcement is present but empty"},
+		{"empty source", "rules:\n  - {name: a, action: block, reason: r, when: [{source: '', name: x}]}\n", "source is present but empty"},
+		{"null inject", "rules:\n  - {name: a, action: allow, inject: }\n", "inject is present but empty"},
+		{"null allow_catch_all", "rules:\n  - {name: a, action: require_matcher, reason: r, require: [{name: x, allow_catch_all: }]}\n", "allow_catch_all is present but empty"},
+		{"null default_action", "default_action:\n", "default_action is present but empty"},
+		{"empty on_parse_error", "on_parse_error: ''\n", "on_parse_error is present but empty"},
+		{"null unrouted_paths", "unrouted_paths: ~\n", "unrouted_paths is present but empty"},
+		{"null enabled", "enabled:\n", "enabled is present but empty"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var c Config
+			require.ErrorContains(t, yaml.Unmarshal([]byte(tc.yaml), &c), tc.want)
+		})
+	}
+
+	// an explicit empty default_reason, docs_url or value is a real value, as in the RFC example
+	var c Config
+	require.NoError(t, yaml.Unmarshal([]byte("default_reason: ''\nrules:\n  - {name: a, action: block, reason: r, docs_url: '', when: [{source: header, name: X, value: ''}]}\n"), &c))
+}
+
+func TestAllowValuesRejectEmptyString(t *testing.T) {
+	c := parseCfg(t, "rules:\n  - {name: a, action: allow, when: [{name: team, values: ['', core]}]}\n")
+	require.ErrorContains(t, c.Validate(), `values cannot include ""`)
+
+	// block and require rules may match the empty value
+	c = parseCfg(t, "rules:\n  - {name: a, action: block, reason: r, when: [{name: team, values: ['']}]}\n")
+	require.NoError(t, c.Validate())
+}
+
+func TestYAMLRoundTrip(t *testing.T) {
+	for name, src := range map[string]string{
+		"rfc example":         rfcYAML,
+		"unconditional allow": "rules:\n  - {name: a, action: allow}\n",
+		"empty":               "enabled: true\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			orig := parseCfg(t, src)
+			out, err := yaml.Marshal(orig)
+			require.NoError(t, err)
+			again := parseCfg(t, string(out))
+			require.Equal(t, orig, again, string(out))
+
+			// after defaults are applied the output still loads and validates
+			require.NoError(t, orig.Validate())
+			out, err = yaml.Marshal(orig)
+			require.NoError(t, err)
+			again = parseCfg(t, string(out))
+			require.NoError(t, again.Validate(), string(out))
+		})
+	}
+}
+
 func TestAllowAbsentNeedsCompanion(t *testing.T) {
 	c := parseCfg(t, "rules:\n  - {name: a, action: allow, when: [{name: team, absent: true}]}\n")
 	require.ErrorContains(t, c.Validate(), "absent needs another query condition with values")

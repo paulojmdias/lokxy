@@ -167,8 +167,8 @@ A query with **zero** selector groups (for example `vector(1)` or `vector(1)+vec
 reads no logs. Query conditions never match it, including `empty_selector`. Rules that
 only have header or query-tag conditions still apply.
 
-For `/series`, every `match[]` value is parsed separately and its groups are pooled; all
-of them must pass.
+For `/series`, every `match[]` and `match` value is parsed separately and its groups are
+pooled; all of them must pass. Repeated values are evaluated once, as Loki deduplicates them.
 
 ### Evaluation model
 
@@ -570,16 +570,19 @@ snapshot stays active. Checks:
   `allow` rule needs another query condition with `values`, since `absent` alone also fires
   on `{}` and `{app=~".+"}`. A `values` condition in an `allow` rule whose `types` lists
   only `!=`/`!~` is rejected: negative matchers never stay within `values`, so the rule could
-  never fire.
+  never fire. `values` in an `allow` rule cannot include `""`: `team=""` selects streams
+  without `team`, so `{team="", app=~".+"}` would skip every later rule.
 - Header conditions on `Host` or `Transfer-Encoding` are rejected: Go's HTTP server moves
   them out of the request headers, so the condition could never match.
-- A key is either omitted, and gets its documented default, or says something. `when`,
-  `endpoints`, `require`, `values`, `value`, `regex` and `types` reject null, an empty list
-  or an empty `regex`; every list rejects null entries, which YAML would otherwise drop.
-  Otherwise `when: []` or `when: [null]` would silently make an `allow` rule
-  unconditional, `values: []` would turn a header condition into a presence check, and
-  `endpoints: []` would fall back to the default set. `rules` and `log_headers` may be
-  empty.
+- A key is either omitted, and gets its documented default, or says something. Every key
+  rejects null, every list rejects an empty list and null entries (which YAML would drop),
+  and `regex`, `source`, `enforcement`, `default_action`, `on_parse_error` and
+  `unrouted_paths` reject an empty string. Otherwise `when: []` or `when: [null]` would
+  silently make an `allow` rule unconditional, `values: []` would turn a header condition
+  into a presence check, `endpoints: []` would fall back to the default set, `absent: ~`
+  would become `false`, and `enforcement: ""` would become `warn`. `rules` and
+  `log_headers` may be null or empty. Marshalling omits empty fields, so a loaded config
+  round-trips.
 - `require` is set only, and always, on `require_matcher`; `inject` likewise for
   `inject_matcher`.
 - `endpoints` only contains known route patterns.

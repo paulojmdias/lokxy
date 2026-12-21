@@ -8,6 +8,7 @@ package policy
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"reflect"
 	"regexp"
@@ -48,40 +49,40 @@ const DefaultReason = "Query rejected by default policy"
 // Config is the query_policies section of the lokxy configuration.
 type Config struct {
 	// Enabled is checked by the caller; Compile and Evaluate ignore it.
-	Enabled       bool     `yaml:"enabled"`
-	DefaultAction string   `yaml:"default_action"`
-	DefaultReason string   `yaml:"default_reason"`
-	OnParseError  string   `yaml:"on_parse_error"`
-	UnroutedPaths string   `yaml:"unrouted_paths"`
-	LogHeaders    []string `yaml:"log_headers"`
-	Rules         []Rule   `yaml:"rules"`
+	Enabled       bool     `yaml:"enabled,omitempty"`
+	DefaultAction string   `yaml:"default_action,omitempty"`
+	DefaultReason string   `yaml:"default_reason,omitempty"`
+	OnParseError  string   `yaml:"on_parse_error,omitempty"`
+	UnroutedPaths string   `yaml:"unrouted_paths,omitempty"`
+	LogHeaders    []string `yaml:"log_headers,omitempty"`
+	Rules         []Rule   `yaml:"rules,omitempty"`
 }
 
 // Rule is a single policy rule.
 type Rule struct {
-	Name        string        `yaml:"name"`
-	Action      string        `yaml:"action"`
-	Enforcement string        `yaml:"enforcement"`
-	Reason      string        `yaml:"reason"`
-	DocsURL     string        `yaml:"docs_url"`
-	Endpoints   []string      `yaml:"endpoints"`
-	When        []Condition   `yaml:"when"`
-	Require     []Requirement `yaml:"require"`
-	Inject      *Injection    `yaml:"inject"`
+	Name        string        `yaml:"name,omitempty"`
+	Action      string        `yaml:"action,omitempty"`
+	Enforcement string        `yaml:"enforcement,omitempty"`
+	Reason      string        `yaml:"reason,omitempty"`
+	DocsURL     string        `yaml:"docs_url,omitempty"`
+	Endpoints   []string      `yaml:"endpoints,omitempty"`
+	When        []Condition   `yaml:"when,omitempty"`
+	Require     []Requirement `yaml:"require,omitempty"`
+	Inject      *Injection    `yaml:"inject,omitempty"`
 }
 
 // Condition is one entry of a rule's when list. All conditions of a rule must
 // match.
 type Condition struct {
-	Source        string   `yaml:"source"`
-	Name          string   `yaml:"name"`
-	Values        []string `yaml:"values"`
-	Regex         string   `yaml:"regex"`
-	Types         []string `yaml:"types"`
-	Absent        bool     `yaml:"absent"`
-	EmptySelector bool     `yaml:"empty_selector"`
+	Source        string   `yaml:"source,omitempty"`
+	Name          string   `yaml:"name,omitempty"`
+	Values        []string `yaml:"values,omitempty"`
+	Regex         string   `yaml:"regex,omitempty"`
+	Types         []string `yaml:"types,omitempty"`
+	Absent        bool     `yaml:"absent,omitempty"`
+	EmptySelector bool     `yaml:"empty_selector,omitempty"`
 
-	re *regexp.Regexp // Regex, anchored; set by Validate so Compile does not compile it again
+	re *regexp.Regexp // Regex, anchored; compiled by Validate and reused by Compile
 }
 
 // UnmarshalYAML accepts `value: x` as shorthand for `values: [x]`.
@@ -90,16 +91,13 @@ func (c *Condition) UnmarshalYAML(unmarshal func(any) error) error {
 	if err != nil {
 		return err
 	}
-	if err := checkPresent(raw, false, "values", "types", "value", "regex"); err != nil {
+	if err := checkPresent(raw); err != nil {
 		return err
-	}
-	if raw["regex"] == "" {
-		return errors.New("regex is present but empty: omit it instead")
 	}
 	type plain Condition // drops the method set to avoid recursion
 	aux := struct {
 		plain `yaml:",inline"`
-		Value *string `yaml:"value"`
+		Value *string `yaml:"value,omitempty"`
 	}{}
 	if err := unmarshal(&aux); err != nil {
 		return err
@@ -114,28 +112,39 @@ func (c *Condition) UnmarshalYAML(unmarshal func(any) error) error {
 	return nil
 }
 
-// checkPresent guards against YAML that silently widens a rule. A key that is
+// checkPresent guards against YAML that silently changes a rule. A key that is
 // omitted gets its documented default, but a key that is present must say
-// something: null or an empty list (unless allowEmpty, where they mean the same
-// as omitting the key) or a null entry (YAML drops those when decoding into a
-// slice) would quietly turn into that default, for example an allow rule's
-// `when: []` into allow-everything.
-func checkPresent(raw map[string]any, allowEmpty bool, keys ...string) error {
-	for _, k := range keys {
-		v, ok := raw[k]
-		if !ok {
+// something. YAML would otherwise turn these into that default:
+//   - null (absent: ~ becomes false, enforcement: ~ becomes warn),
+//   - an empty list (an allow rule's when: [] becomes allow-everything),
+//   - a null list entry (dropped when decoding into a slice),
+//   - an empty string on an enum or regex key (enforcement: "" becomes warn).
+//
+// Keys in nullable may be null or empty, meaning the same as omitting them.
+func checkPresent(raw map[string]any, nullable ...string) error {
+	for _, k := range slices.Sorted(maps.Keys(raw)) {
+		if slices.Contains(nullable, k) {
 			continue
 		}
+		v := raw[k]
 		list, isList := v.([]any)
-		if !allowEmpty && (v == nil || (isList && len(list) == 0)) {
+		if v == nil || (isList && len(list) == 0) || (v == "" && slices.Contains(noEmptyString, k)) {
 			return fmt.Errorf("%s is present but empty: omit it instead", k)
 		}
 		if slices.ContainsFunc(list, func(e any) bool { return e == nil }) {
 			return fmt.Errorf("%s has a null entry", k)
 		}
 	}
+	for _, k := range nullable {
+		if list, _ := raw[k].([]any); slices.ContainsFunc(list, func(e any) bool { return e == nil }) {
+			return fmt.Errorf("%s has a null entry", k)
+		}
+	}
 	return nil
 }
+
+// noEmptyString are keys where "" would silently mean the default.
+var noEmptyString = []string{"regex", "source", "enforcement", "default_action", "on_parse_error", "unrouted_paths"}
 
 // UnmarshalYAML rejects unknown keys, so a misspelled `when` cannot turn an
 // allow rule into allow-everything under a non-strict YAML loader.
@@ -145,7 +154,7 @@ func (c *Config) UnmarshalYAML(unmarshal func(any) error) error {
 	if err != nil {
 		return err
 	}
-	if err := checkPresent(raw, true, "rules", "log_headers"); err != nil {
+	if err := checkPresent(raw, "rules", "log_headers"); err != nil {
 		return err
 	}
 	return unmarshal((*plain)(c))
@@ -158,7 +167,7 @@ func (r *Rule) UnmarshalYAML(unmarshal func(any) error) error {
 	if err != nil {
 		return err
 	}
-	if err := checkPresent(raw, false, "when", "endpoints", "require"); err != nil {
+	if err := checkPresent(raw); err != nil {
 		return err
 	}
 	return unmarshal((*plain)(r))
@@ -171,7 +180,7 @@ func (q *Requirement) UnmarshalYAML(unmarshal func(any) error) error {
 	if err != nil {
 		return err
 	}
-	if err := checkPresent(raw, false, "types"); err != nil {
+	if err := checkPresent(raw); err != nil {
 		return err
 	}
 	return unmarshal((*plain)(q))
@@ -207,18 +216,18 @@ func checkKeys(unmarshal func(any) error, v any, extra ...string) (map[string]an
 
 // Requirement is one entry of a require_matcher rule's require list.
 type Requirement struct {
-	Name          string   `yaml:"name"`
-	Types         []string `yaml:"types"`
-	AllowCatchAll bool     `yaml:"allow_catch_all"`
+	Name          string   `yaml:"name,omitempty"`
+	Types         []string `yaml:"types,omitempty"`
+	AllowCatchAll bool     `yaml:"allow_catch_all,omitempty"`
 }
 
 // Injection describes the matcher added by an inject_matcher rule. It is not
 // supported yet; Validate rejects inject_matcher rules.
 type Injection struct {
-	Name     string `yaml:"name"`
-	Value    string `yaml:"value"`
-	Type     string `yaml:"type"`
-	IfAbsent bool   `yaml:"if_absent"`
+	Name     string `yaml:"name,omitempty"`
+	Value    string `yaml:"value,omitempty"`
+	Type     string `yaml:"type,omitempty"`
+	IfAbsent bool   `yaml:"if_absent,omitempty"`
 }
 
 // invisibleHeaders are removed from Request.Header by net/http's server (Host
@@ -333,6 +342,10 @@ func (r *Rule) validate() error {
 			return fmt.Errorf("when[%d]: an allow rule's values condition needs = or =~ in types: "+
 				"negative matchers never stay within values, so the rule could never fire", j)
 		}
+		if c := r.When[j]; r.Action == ActionAllow && c.Source == SourceQuery && slices.Contains(c.Values, "") {
+			return fmt.Errorf("when[%d]: an allow rule's values cannot include \"\": %s=\"\" selects streams without %s, "+
+				"so {%s=\"\", app=~\".+\"} would skip every later rule", j, c.Name, c.Name, c.Name)
+		}
 	}
 	if r.Action == ActionAllow && hasAbsent(r.When) && !hasQueryValues(r.When) {
 		return errors.New("an allow rule using absent needs another query condition with values: " +
@@ -372,13 +385,8 @@ func (c *Condition) validate() error {
 	if len(c.Values) > 0 && c.Regex != "" {
 		return errors.New("values and regex are mutually exclusive")
 	}
-	// Reuse the regex compiled by an earlier Validate only if it came from the
-	// current Regex, so config.Validate then Compile compiles it once, never stale.
-	switch {
-	case c.Regex == "":
-		c.re = nil
-	case c.re == nil || c.re.String() != anchored(c.Regex):
-		c.re = nil
+	c.re = nil // always rebuilt from the current Regex; Compile reuses it
+	if c.Regex != "" {
 		re, err := compileAnchored(c.Regex)
 		if err != nil {
 			return fmt.Errorf("invalid regex: %w", err)
@@ -443,10 +451,8 @@ func compileAnchored(expr string) (*regexp.Regexp, error) {
 	if _, err := syntax.Parse(expr, syntax.Perl); err != nil {
 		return nil, err
 	}
-	return regexp.Compile(anchored(expr))
+	return regexp.Compile("^(?:" + expr + ")$")
 }
-
-func anchored(expr string) string { return "^(?:" + expr + ")$" }
 
 func checkTypes(types []string) error {
 	for _, t := range types {
