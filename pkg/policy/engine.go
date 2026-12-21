@@ -87,19 +87,14 @@ func (d Decision) Message() string {
 		if v.Rule != "" {
 			sb.WriteString(v.Rule + ": ")
 		}
-		sb.WriteString(v.Reason)
-		if len(v.Missing) > 0 {
-			sb.WriteString(" (missing: " + strings.Join(v.Missing, ", ") + ")")
-		}
-		if v.DocsURL != "" {
-			sb.WriteString(". See " + v.DocsURL)
-		}
+		sb.WriteString(v.text())
 	}
 	return sb.String()
 }
 
-func (v Violation) warning() string {
-	s := fmt.Sprintf("lokxy policy %s (warn): %s", v.Rule, v.Reason)
+// text is the part shared by rejections and warnings: reason, missing labels, docs link.
+func (v Violation) text() string {
+	s := v.Reason
 	if len(v.Missing) > 0 {
 		s += " (missing: " + strings.Join(v.Missing, ", ") + ")"
 	}
@@ -107,6 +102,10 @@ func (v Violation) warning() string {
 		s += ". See " + v.DocsURL
 	}
 	return s
+}
+
+func (v Violation) warning() string {
+	return fmt.Sprintf("lokxy policy %s (warn): %s", v.Rule, v.text())
 }
 
 // WriteError writes d.Message() as a Loki-style JSON error.
@@ -143,10 +142,21 @@ type Engine struct {
 
 // Compile validates cfg and compiles every regex and condition once.
 func Compile(cfg Config) (*Engine, error) {
+	// Deep copy every slice so the caller can reuse or mutate its config after Compile.
+	cfg.LogHeaders = slices.Clone(cfg.LogHeaders)
 	cfg.Rules = slices.Clone(cfg.Rules)
 	for i := range cfg.Rules {
-		cfg.Rules[i].When = slices.Clone(cfg.Rules[i].When)
-		cfg.Rules[i].Require = slices.Clone(cfg.Rules[i].Require)
+		r := &cfg.Rules[i]
+		r.Endpoints = slices.Clone(r.Endpoints)
+		r.When = slices.Clone(r.When)
+		for j := range r.When {
+			r.When[j].Values = slices.Clone(r.When[j].Values)
+			r.When[j].Types = slices.Clone(r.When[j].Types)
+		}
+		r.Require = slices.Clone(r.Require)
+		for j := range r.Require {
+			r.Require[j].Types = slices.Clone(r.Require[j].Types)
+		}
 	}
 	if err := cfg.Validate(); err != nil {
 		return nil, err
@@ -194,13 +204,6 @@ func (e *Engine) Evaluate(req Request) Decision {
 	for _, q := range req.Queries {
 		g, err := parseGroups(q)
 		if err != nil {
-			if e.cfg.OnParseError == ModeBlock {
-				return Decision{
-					Result:     ResultReject,
-					ParseErr:   err,
-					Violations: []Violation{{Enforcement: EnforcementEnforce, Reason: "cannot parse query: " + err.Error()}},
-				}
-			}
 			// No groups: query conditions cannot match, header and query_tag rules still run.
 			parseErr, groups = err, nil
 			break
@@ -215,6 +218,7 @@ func (e *Engine) Evaluate(req Request) Decision {
 
 	d := Decision{ParseErr: parseErr}
 	accepted := false // a rule let the whole query through, so default_action does not apply
+	stopped := false  // an enforced block ended evaluation
 rules:
 	for i := range e.rules {
 		r := &e.rules[i]
@@ -244,6 +248,7 @@ rules:
 			fired.Outcome = OutcomeViolation
 			d.FiredRules = append(d.FiredRules, fired)
 			if r.Enforcement == EnforcementEnforce {
+				stopped = true
 				break rules
 			}
 		case ActionRequireMatcher:
@@ -255,6 +260,11 @@ rules:
 			}
 			d.FiredRules = append(d.FiredRules, fired)
 		}
+	}
+
+	// on_parse_error: block is an implicit last rule, so an allow before it (escape hatch) bypasses it.
+	if parseErr != nil && e.cfg.OnParseError == ModeBlock && !accepted && !stopped {
+		d.Violations = append(d.Violations, Violation{Enforcement: EnforcementEnforce, Reason: "cannot parse query: " + parseErr.Error()})
 	}
 
 	// default_action only covers the default endpoint set so metadata endpoints (Drilldown) keep working.
@@ -343,7 +353,7 @@ func (c *compiledCond) matchStrings(vals []string) bool {
 
 func (c *compiledCond) matchGroup(g group) bool {
 	if c.EmptySelector {
-		return slices.IndexFunc(g, func(m *labels.Matcher) bool { return !isCatchAll(m) }) < 0
+		return slices.IndexFunc(g, func(m *labels.Matcher) bool { return !isCatchAll(m) && !acceptsEmpty(m) }) < 0
 	}
 	if c.Absent {
 		return slices.IndexFunc(g, func(m *labels.Matcher) bool { return m.Name == c.Name }) < 0
@@ -352,7 +362,8 @@ func (c *compiledCond) matchGroup(g group) bool {
 		return slices.ContainsFunc(g, c.within)
 	}
 	if len(c.Values) > 0 {
-		return slices.ContainsFunc(c.Values, func(v string) bool { return c.allAccept(g, v) })
+		// types decides whether the label is eligible; every matcher on it decides overlap.
+		return slices.ContainsFunc(g, c.applies) && slices.ContainsFunc(c.Values, func(v string) bool { return c.allAccept(g, v) })
 	}
 	for _, m := range g {
 		if c.applies(m) && (c.re == nil || c.re.MatchString(m.Value)) {
@@ -387,20 +398,14 @@ func (c *compiledCond) within(m *labels.Matcher) bool {
 	return false
 }
 
-// allAccept reports whether the group selects value v: it has at least one
-// matcher on the label and every such matcher accepts v.
+// allAccept reports whether every matcher on the label, whatever its type, accepts v.
 func (c *compiledCond) allAccept(g group, v string) bool {
-	seen := false
 	for _, m := range g {
-		if !c.applies(m) {
-			continue
-		}
-		if !m.Matches(v) {
+		if m.Name == c.Name && !m.Matches(v) {
 			return false
 		}
-		seen = true
 	}
-	return seen
+	return true
 }
 
 // missing returns the required labels not satisfied by every matched group,
@@ -429,13 +434,19 @@ func satisfies(g group, q Requirement) bool {
 			}
 			continue
 		}
-		// namespace="" or namespace=~"a*" accept "": Loki only filters on them after fetching chunks.
-		if (m.Type == labels.MatchEqual || m.Type == labels.MatchRegexp) && m.Matches("") {
+		if acceptsEmpty(m) {
 			continue
 		}
 		return true
 	}
 	return false
+}
+
+// acceptsEmpty reports whether a positive matcher (=, =~) also selects streams
+// without the label (namespace="", namespace=~"a*"). It does not narrow the
+// query: Loki only filters on it after fetching chunks.
+func acceptsEmpty(m *labels.Matcher) bool {
+	return (m.Type == labels.MatchEqual || m.Type == labels.MatchRegexp) && m.Matches("")
 }
 
 // parseQueryTags parses X-Query-Tags ("k=v,k2=v2") into lower-cased keys.

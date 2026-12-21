@@ -138,6 +138,9 @@ func ExtractQueries(r *http.Request, pattern string) ([]string, error) {
 		if q := vals.Get("query"); q != "" {
 			return []string{q}, nil
 		}
+		if pattern == EndpointLabels || pattern == EndpointLabelValues {
+			return []string{"{}"}, nil // query is optional: no query reads every stream
+		}
 		return nil, nil
 	}
 	var out []string

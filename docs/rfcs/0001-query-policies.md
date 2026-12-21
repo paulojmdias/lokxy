@@ -241,11 +241,12 @@ list must match (AND). To express OR, write several rules.
 | `absent` | `query` only: matches when the group has no matcher on `name` |
 | `empty_selector` | `query` only: matches when every matcher in the group is a catch-all |
 
-**Query conditions.** For each matcher `m` on label `name` in a group, with a type allowed
-by `types`:
+**Query conditions.** For each group, `types` decides whether the label is eligible: the
+group needs at least one matcher on `name` of an allowed type. Then, for each matcher on
+`name`:
 
 - With `values`: the condition matches if some `v` is accepted by **every** matcher in the
-  group on `name` (`m.Matches(v)`). This uses Loki's own matcher semantics, including regex
+  group on `name`, whatever its type (`m.Matches(v)`), so `types` never hides an exclusion. This uses Loki's own matcher semantics, including regex
   anchoring, so `service=~"pay.*"` matches `values: ["payments"]`. Negative matchers follow
   the same logic: `service!="checkout"` matches `values: ["payments"]`, because that query
   does select the payments streams, while `service=~"pay.*", service!="payments"` does not.
@@ -262,7 +263,8 @@ matchers are built (by the parser).
 
 **Catch-all matchers** are `=~".*"`, `=~".+"`, `=~".*?"`, `=~".+?"`, `!=""` and `!~""`.
 `empty_selector` matches a group that is literally `{}` or contains only catch-all
-matchers. This is a heuristic, not general regex equivalence (see
+matchers and `=`/`=~` matchers that accept the empty string (`foo=""`, `foo=~"a*"`), which do
+not narrow the query. This is a heuristic, not general regex equivalence (see
 [Known limitations](#known-limitations)).
 
 **Header conditions** compare against request headers. Names are case-insensitive
@@ -290,7 +292,9 @@ Without `allow_catch_all: false`, `{service="payments", namespace=~".+"}` would 
 
 A matcher that accepts the empty string (`namespace=""`, `namespace=~"a*"`) never satisfies a
 requirement either: it does not narrow the query, and Loki only filters on it after fetching
-chunks. (With `allow_catch_all: true`, catch-all matchers still count.)
+chunks. This applies to positive matchers (`=`, `=~`) only; a negative matcher such as
+`namespace!="x"` is judged by `types` alone, so it satisfies a requirement that lists `!=`.
+(With `allow_catch_all: true`, catch-all matchers still count.)
 
 ### Injections (`inject`)
 
@@ -372,8 +376,10 @@ counts will not match the logs it then shows. Inject rules should usually list t
 metadata endpoints too.
 
 When an endpoint's query parameter is missing (for example `/labels` without `query`),
-query conditions do not match. The exception is `/series`: Loki reads a call with no
-`match` as `{}`, so Lokxy evaluates it as `{}` and `empty_selector` fires. Header and query-tag conditions still do.
+query conditions do not match. The exceptions are `/series`, `/labels` and
+`/label/{name}/values`: Loki reads a call with no `match` or `query` as every stream, so
+Lokxy evaluates it as `{}` and `empty_selector` or a requirement fires. Header and query-tag
+conditions still apply either way.
 
 If `query` is repeated, only the first value is evaluated, with POST body values ahead of
 URL values. That is the one Loki runs. `/series` evaluates every value.
@@ -399,7 +405,9 @@ A query that Lokxy cannot parse is handled by `on_parse_error`:
   use new syntax. The query is not evaluated: query conditions never match and
   `default_action` is not applied. Rules with only `header` or `query_tag` conditions
   still run, so an enforced header `block` still rejects a query that fails to parse.
-- `block`: reject with HTTP 400 and the parser's error.
+- `block`: reject with HTTP 400 and the parser's error. This is an implicit last rule: the
+  rules above still run, so an `allow` placed first (an escape hatch) bypasses it, and an
+  enforced `block` that fires earlier ends evaluation before it.
 
 Queries over Loki's 128 KB parser limit fail to parse in Lokxy and would also be rejected
 by Loki, so they need no special handling.
@@ -533,6 +541,8 @@ Validation runs inside `config.Validate()`, so it applies to startup, `/-/reload
 `-config.watch` alike. An invalid policy fails the load or reload and the previous
 snapshot stays active. Checks:
 
+- Unknown keys anywhere in `query_policies` are rejected, even under a non-strict YAML
+  loader, so a misspelled `when` cannot turn an `allow` rule into allow-everything.
 - Rule names are present and unique.
 - `action`, `enforcement`, `source`, `types`, `default_action`, `on_parse_error` and
   `unrouted_paths` have valid values.

@@ -495,6 +495,112 @@ func TestParseErrorSkipsRequireWithoutQueryConditions(t *testing.T) {
 	require.Empty(t, d.FiredRules)
 }
 
+func TestParseErrorBlockAllowsEscapeHatch(t *testing.T) {
+	rules := `
+  - {name: sre, action: allow, when: [{source: header, name: X-User, values: [sre-bot]}]}
+  - {name: hdr, action: block, enforcement: enforce, reason: nope, when: [{source: header, name: X-Bad}]}
+`
+	e := engine(t, "on_parse_error: block", rules)
+	ev := func(h http.Header) Decision {
+		return e.Evaluate(Request{Pattern: EndpointQuery, Queries: []string{`{a=`}, Header: h})
+	}
+	d := ev(http.Header{"X-User": {"sre-bot"}})
+	require.Equal(t, ResultParseError, d.Result, "escape hatch bypasses the parse block")
+	require.Error(t, d.ParseErr)
+
+	d = ev(nil)
+	require.Equal(t, ResultReject, d.Result)
+	require.Contains(t, d.Message(), "cannot parse query")
+
+	// an enforced block ends evaluation before the implicit parse rule
+	d = ev(http.Header{"X-Bad": {"1"}})
+	require.Equal(t, ResultReject, d.Result)
+	require.Len(t, d.Violations, 1)
+	require.Equal(t, "hdr", d.Violations[0].Rule)
+	require.Error(t, d.ParseErr)
+}
+
+func TestEmptySelectorIgnoresEmptyAcceptingMatchers(t *testing.T) {
+	e := engine(t, "", emptySel)
+	for q, want := range map[string]Result{
+		`{app=~".+", foo=""}`:     ResultReject,
+		`{foo=""}`:                ResultReject,
+		`{foo=~"a*"}`:             ResultReject,
+		`{app="x", foo=""}`:       ResultPass,
+		`{app=~"x.+", foo=~".*"}`: ResultPass,
+		`{app!="x", foo=""}`:      ResultPass,
+	} {
+		require.Equal(t, want, e.Evaluate(qr(q)).Result, q)
+	}
+}
+
+func TestTypesDecideEligibilityNotOverlap(t *testing.T) {
+	rules := `
+  - name: re-only
+    action: block
+    enforcement: enforce
+    reason: x
+    when: [{name: service, values: [payments], types: ["=~"]}]
+`
+	e := engine(t, "", rules)
+	for q, want := range map[string]Result{
+		`{service=~"pay.*"}`:                      ResultReject,
+		`{service=~"pay.*", service!="checkout"}`: ResultReject,
+		`{service=~"pay.*", service!="payments"}`: ResultPass,
+		`{service!="checkout"}`:                   ResultPass,
+		`{service="payments"}`:                    ResultPass,
+	} {
+		require.Equal(t, want, e.Evaluate(qr(q)).Result, q)
+	}
+}
+
+func TestRequireOnOptionalQueryEndpoint(t *testing.T) {
+	rules := `
+  - name: ns
+    action: require_matcher
+    enforcement: enforce
+    reason: add namespace
+    endpoints: ["/loki/api/v1/labels"]
+    require: [{name: namespace}]
+`
+	e := engine(t, "", rules)
+	r := httptest.NewRequest(http.MethodGet, "/loki/api/v1/labels", nil)
+	qs, err := ExtractQueries(r, EndpointLabels)
+	require.NoError(t, err)
+	require.Equal(t, ResultReject, e.Evaluate(Request{Pattern: EndpointLabels, Queries: qs}).Result)
+	require.Equal(t, ResultReject, e.Evaluate(Request{Pattern: EndpointLabels, Queries: []string{`{app="x"}`}}).Result)
+	require.Equal(t, ResultPass, e.Evaluate(Request{Pattern: EndpointLabels, Queries: []string{`{namespace="p"}`}}).Result)
+}
+
+func TestWarningAndMessageShareText(t *testing.T) {
+	v := Violation{Rule: "r", Enforcement: EnforcementEnforce, Reason: "why", Missing: []string{"a", "b"}, DocsURL: "https://d.example"}
+	require.Equal(t, "why (missing: a, b). See https://d.example", v.text())
+	require.Equal(t, "lokxy policy r (warn): "+v.text(), v.warning())
+	require.Equal(t, "query rejected by lokxy policy:\n- r: "+v.text(), Decision{Violations: []Violation{v}}.Message())
+}
+
+func TestCompileIsolatedFromCaller(t *testing.T) {
+	c := parseCfg(t, `
+log_headers: [X-A]
+rules:
+  - name: r
+    action: block
+    enforcement: enforce
+    reason: x
+    endpoints: ["/loki/api/v1/query_range"]
+    when: [{name: service, values: [payments], types: ["="]}]
+`)
+	e, err := Compile(c)
+	require.NoError(t, err)
+	c.LogHeaders[0] = "X-Z"
+	c.Rules[0].Endpoints[0] = EndpointLabels
+	c.Rules[0].When[0].Values[0] = "other"
+	c.Rules[0].When[0].Types[0] = "!="
+
+	require.Equal(t, ResultReject, e.Evaluate(qr(`{service="payments"}`)).Result)
+	require.Equal(t, ResultPass, e.Evaluate(Request{Pattern: EndpointLabels, Queries: []string{`{service="payments"}`}}).Result)
+}
+
 func TestUnrouted(t *testing.T) {
 	d := engine(t, "unrouted_paths: allow", emptySel).Evaluate(Request{Pattern: "/", Path: "/prometheus/api/v1/query"})
 	require.Equal(t, ResultUnrouted, d.Result)

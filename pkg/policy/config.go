@@ -8,6 +8,7 @@ package policy
 import (
 	"errors"
 	"fmt"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -81,6 +82,9 @@ type Condition struct {
 
 // UnmarshalYAML accepts `value: x` as shorthand for `values: [x]`.
 func (c *Condition) UnmarshalYAML(unmarshal func(any) error) error {
+	if err := checkKeys(unmarshal, Condition{}, "value"); err != nil {
+		return err
+	}
 	type plain Condition // drops the method set to avoid recursion
 	aux := struct {
 		plain `yaml:",inline"`
@@ -97,6 +101,71 @@ func (c *Condition) UnmarshalYAML(unmarshal func(any) error) error {
 		c.Values = []string{*aux.Value}
 	}
 	return nil
+}
+
+// UnmarshalYAML rejects unknown keys, so a misspelled `when` cannot turn an
+// allow rule into allow-everything under a non-strict YAML loader.
+func (c *Config) UnmarshalYAML(unmarshal func(any) error) error {
+	type plain Config
+	if err := checkKeys(unmarshal, Config{}); err != nil {
+		return err
+	}
+	return unmarshal((*plain)(c))
+}
+
+// UnmarshalYAML rejects unknown keys.
+func (r *Rule) UnmarshalYAML(unmarshal func(any) error) error {
+	type plain Rule
+	if err := checkKeys(unmarshal, Rule{}); err != nil {
+		return err
+	}
+	return unmarshal((*plain)(r))
+}
+
+// UnmarshalYAML rejects unknown keys.
+func (q *Requirement) UnmarshalYAML(unmarshal func(any) error) error {
+	type plain Requirement
+	if err := checkKeys(unmarshal, Requirement{}); err != nil {
+		return err
+	}
+	return unmarshal((*plain)(q))
+}
+
+// UnmarshalYAML rejects unknown keys.
+func (i *Injection) UnmarshalYAML(unmarshal func(any) error) error {
+	type plain Injection
+	if err := checkKeys(unmarshal, Injection{}); err != nil {
+		return err
+	}
+	return unmarshal((*plain)(i))
+}
+
+// checkKeys fails if the YAML mapping has a key that is not a yaml tag of v's
+// type (or in extra).
+func checkKeys(unmarshal func(any) error, v any, extra ...string) error {
+	var raw map[string]any
+	if err := unmarshal(&raw); err != nil {
+		return err
+	}
+	t := reflect.TypeOf(v)
+	known := slices.Clone(extra)
+	for f := range t.Fields() {
+		if name, _, _ := strings.Cut(f.Tag.Get("yaml"), ","); name != "" && name != "-" {
+			known = append(known, name)
+		}
+	}
+	var unknown []string
+	for k := range raw {
+		if !slices.Contains(known, k) {
+			unknown = append(unknown, k)
+		}
+	}
+	if len(unknown) == 0 {
+		return nil
+	}
+	slices.Sort(unknown)
+	slices.Sort(known)
+	return fmt.Errorf("unknown key %q in %s (known: %s)", unknown[0], t.Name(), strings.Join(known, ", "))
 }
 
 // Requirement is one entry of a require_matcher rule's require list.

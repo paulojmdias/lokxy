@@ -160,6 +160,30 @@ func TestValidateErrors(t *testing.T) {
 	}
 }
 
+func TestUnknownKeysRejected(t *testing.T) {
+	tests := []struct {
+		name, yaml, key string
+	}{
+		{"top level", "enabld: true\n", "enabld"},
+		{"rule", "rules:\n  - {name: a, action: allow, wen: []}\n", "wen"},
+		{"condition", "rules:\n  - {name: a, action: allow, when: [{name: x, valuess: [a]}]}\n", "valuess"},
+		{"require", "rules:\n  - {name: a, action: require_matcher, reason: r, require: [{name: x, allow_catchall: true}]}\n", "allow_catchall"},
+		{"inject", "rules:\n  - {name: a, action: allow, inject: {nam: x}}\n", "nam"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var c Config
+			err := yaml.Unmarshal([]byte(tc.yaml), &c)
+			require.ErrorContains(t, err, "unknown key")
+			require.ErrorContains(t, err, tc.key)
+		})
+	}
+
+	// scalar where a mapping is expected still errors
+	var c Config
+	require.Error(t, yaml.Unmarshal([]byte("rules: [1]\n"), &c))
+}
+
 func TestValidErrorNamesRule(t *testing.T) {
 	c := parseCfg(t, "rules:\n  - {name: ok, action: allow}\n  - {name: bad, action: nope}\n")
 	require.ErrorContains(t, c.Validate(), `rule[1] "bad"`)

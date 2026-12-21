@@ -79,7 +79,16 @@ func TestExtractQueries(t *testing.T) {
 		}, EndpointQuery, []string{`{a="b"}`}},
 		{"absent", func() *http.Request {
 			return httptest.NewRequest(http.MethodGet, "/x", nil)
-		}, EndpointLabels, nil},
+		}, EndpointQuery, nil},
+		{"labels without query is {}", func() *http.Request {
+			return httptest.NewRequest(http.MethodGet, "/x", nil)
+		}, EndpointLabels, []string{"{}"}},
+		{"label values without query is {}", func() *http.Request {
+			return httptest.NewRequest(http.MethodGet, "/x?query=", nil)
+		}, EndpointLabelValues, []string{"{}"}},
+		{"labels with query", func() *http.Request {
+			return httptest.NewRequest(http.MethodGet, "/x?query=%7Ba%3D%22b%22%7D", nil)
+		}, EndpointLabels, []string{`{a="b"}`}},
 		{"empty value", func() *http.Request {
 			return httptest.NewRequest(http.MethodGet, "/x?query=", nil)
 		}, EndpointQuery, nil},
