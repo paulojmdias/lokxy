@@ -361,3 +361,58 @@ func TestHandleTailWebSocket_ContextCancellation(t *testing.T) {
 	// This should handle context cancellation gracefully
 	HandleTailWebSocket(ctx, w, req, config, logger)
 }
+
+func TestHandleTailWebSocket_ClientDisconnectClosesBackends(t *testing.T) {
+	for name, backend := range map[string]func(*websocket.Conn){
+		"idle backend": func(conn *websocket.Conn) {
+			_, _, _ = conn.ReadMessage() // returns when the connection is closed
+		},
+		"backend sending lines": func(conn *websocket.Conn) {
+			for conn.WriteJSON(map[string]any{"streams": []any{}}) == nil {
+				time.Sleep(time.Millisecond)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			connected := make(chan struct{})
+			backendClosed := make(chan struct{})
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				conn, err := upgrader.Upgrade(w, r, nil)
+				if err != nil {
+					return
+				}
+				defer conn.Close()
+				close(connected)
+				backend(conn)
+				close(backendClosed)
+			}))
+			defer upstream.Close()
+
+			handlerDone := make(chan struct{})
+			config := &cfg.Config{ServerGroups: []cfg.ServerGroup{{Name: "test-backend", URL: upstream.URL}}}
+			proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				defer close(handlerDone)
+				HandleTailWebSocket(r.Context(), w, r, config, log.NewNopLogger())
+			}))
+			defer proxy.Close()
+
+			client, resp, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(proxy.URL, "http"), nil)
+			require.NoError(t, err)
+			resp.Body.Close()
+
+			waitClosed(t, connected, "backend was not connected")
+			require.NoError(t, client.Close())
+			waitClosed(t, backendClosed, "backend connection was not closed")
+			waitClosed(t, handlerDone, "handler did not return")
+		})
+	}
+}
+
+func waitClosed(t *testing.T, ch <-chan struct{}, msg string) {
+	t.Helper()
+	select {
+	case <-ch:
+	case <-time.After(5 * time.Second):
+		require.Fail(t, msg)
+	}
+}

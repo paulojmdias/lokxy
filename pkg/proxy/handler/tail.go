@@ -90,6 +90,21 @@ func HandleTailWebSocket(ctx context.Context, w http.ResponseWriter, r *http.Req
 
 	span.SetAttributes(attribute.Bool("websocket.upgraded", true))
 
+	// Closes the backend connections once the client is gone.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	// Tail clients send no data, but only reading reveals that they disconnected.
+	go func() {
+		defer cancel()
+		defer clientConn.Close() // unblocks a pending write
+		for {
+			if _, _, err := clientConn.NextReader(); err != nil {
+				return
+			}
+		}
+	}()
+
 	// Create a WaitGroup to handle multiple WebSocket connections
 	var wg sync.WaitGroup
 	mergedResponses := make(chan map[string]any)
@@ -157,8 +172,11 @@ func HandleTailWebSocket(ctx context.Context, w http.ResponseWriter, r *http.Req
 
 			traces.InjectTraceToHTTPRequest(upstreamCtx, &http.Request{Header: headers})
 
-			backendConn, resp, err := dialer.Dial(targetURL, headers)
+			backendConn, resp, err := dialer.DialContext(ctx, targetURL, headers)
 			if err != nil {
+				if ctx.Err() != nil {
+					return // the client left while connecting
+				}
 				backendSpan.RecordError(err)
 				backendSpan.SetStatus(codes.Error, "Failed to connect to Loki WebSocket")
 				// Record error count
@@ -183,6 +201,8 @@ func HandleTailWebSocket(ctx context.Context, w http.ResponseWriter, r *http.Req
 				return
 			}
 			defer backendConn.Close()
+			// Unblocks ReadMessage below when the client leaves.
+			defer context.AfterFunc(ctx, func() { backendConn.Close() })()
 
 			backendMutex.Lock()
 			connectedBackend++
@@ -194,11 +214,17 @@ func HandleTailWebSocket(ctx context.Context, w http.ResponseWriter, r *http.Req
 			)
 
 			messageCount := 0
+			defer func() {
+				backendSpan.SetAttributes(attribute.Int("upstream.messages_received", messageCount))
+			}()
 
 			// Listen for messages from Loki instance WebSocket
 			for {
 				_, message, err := backendConn.ReadMessage()
 				if err != nil {
+					if ctx.Err() != nil {
+						return // closed because the client left
+					}
 					backendSpan.RecordError(err)
 					backendSpan.SetStatus(codes.Error, "Error reading WebSocket message")
 					metrics.RequestFailures.Add(upstreamCtx, 1, metric.WithAttributes(
@@ -207,8 +233,6 @@ func HandleTailWebSocket(ctx context.Context, w http.ResponseWriter, r *http.Req
 						attribute.String("server_group", instance.Name),
 					))
 					level.Error(logger).Log("msg", "Error reading WebSocket message", "instance", instance.Name, "err", err)
-
-					backendSpan.SetAttributes(attribute.Int("upstream.messages_received", messageCount))
 					return
 				}
 
@@ -225,11 +249,14 @@ func HandleTailWebSocket(ctx context.Context, w http.ResponseWriter, r *http.Req
 						attribute.String("server_group", instance.Name),
 					))
 					level.Error(logger).Log("msg", "Failed to decode WebSocket message", "instance", instance.Name, "err", err)
-					backendSpan.SetAttributes(attribute.Int("upstream.messages_received", messageCount))
 					return
 				}
 
-				mergedResponses <- result
+				select {
+				case mergedResponses <- result:
+				case <-ctx.Done():
+					return
+				}
 
 				if messageCount%100 == 0 {
 					backendSpan.SetAttributes(attribute.Int("upstream.messages_received", messageCount))
@@ -242,7 +269,9 @@ func HandleTailWebSocket(ctx context.Context, w http.ResponseWriter, r *http.Req
 	forwardedMessages := 0
 
 	// Goroutine to forward merged responses to the client WebSocket
+	forwardDone := make(chan struct{})
 	go func() {
+		defer close(forwardDone)
 		defer forwardSpan.End()
 
 		for response := range mergedResponses {
@@ -251,6 +280,7 @@ func HandleTailWebSocket(ctx context.Context, w http.ResponseWriter, r *http.Req
 				forwardSpan.SetStatus(codes.Error, "Error writing to client WebSocket")
 				level.Error(logger).Log("msg", "Error writing to client WebSocket", "err", err)
 				forwardSpan.SetAttributes(attribute.Int("client.messages_forwarded", forwardedMessages))
+				cancel()
 				return
 			}
 			forwardedMessages++
@@ -270,6 +300,7 @@ func HandleTailWebSocket(ctx context.Context, w http.ResponseWriter, r *http.Req
 	// Wait for all goroutines to finish
 	wg.Wait()
 	close(mergedResponses)
+	<-forwardDone // clientConn must stay open until the last message is written
 
 	backendMutex.Lock()
 	span.SetAttributes(
