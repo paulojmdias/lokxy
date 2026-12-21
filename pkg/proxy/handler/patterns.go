@@ -22,7 +22,8 @@ import (
 // LokiPatternEntry represents a single pattern block from Loki.
 type LokiPatternEntry struct {
 	Pattern string    `json:"pattern"`
-	Samples [][]int64 `json:"samples"` // [[timestamp, count], ...]
+	Level   string    `json:"level,omitempty"` // set by Loki 3.6 and later
+	Samples [][]int64 `json:"samples"`         // [[timestamp, count], ...]
 }
 
 // LokiPatternsResponse mirrors Loki's response for /loki/api/v1/patterns.
@@ -36,8 +37,10 @@ func HandleLokiPatterns(ctx context.Context, w http.ResponseWriter, results <-ch
 	ctx, span := traces.CreateSpan(ctx, "handle_patterns")
 	defer span.End()
 
-	// merged[pattern][timestamp] = count
-	merged := make(map[string]map[int64]int64)
+	// Loki returns the same pattern once per level.
+	type patternKey struct{ pattern, level string }
+	// merged[key][timestamp] = count
+	merged := make(map[patternKey]map[int64]int64)
 
 	for backendResp := range results {
 		resp := backendResp.Response
@@ -103,8 +106,9 @@ func HandleLokiPatterns(ctx context.Context, w http.ResponseWriter, results <-ch
 			}
 
 			for _, entry := range patternsResp.Data {
-				if _, ok := merged[entry.Pattern]; !ok {
-					merged[entry.Pattern] = make(map[int64]int64)
+				key := patternKey{entry.Pattern, entry.Level}
+				if _, ok := merged[key]; !ok {
+					merged[key] = make(map[int64]int64)
 				}
 				for _, pair := range entry.Samples {
 					// Defensive parsing: accept [ts,count] of len>=2, ignore bad shapes.
@@ -113,15 +117,15 @@ func HandleLokiPatterns(ctx context.Context, w http.ResponseWriter, results <-ch
 					}
 					ts := pair[0]
 					cnt := pair[1]
-					merged[entry.Pattern][ts] += cnt
+					merged[key][ts] += cnt
 				}
 			}
 		}()
 	}
 
-	// Rebuild final response: sort timestamps within each pattern; sort patterns.
+	// Rebuild final response: sort timestamps within each pattern; sort patterns, then levels.
 	out := make([]LokiPatternEntry, 0, len(merged))
-	for pattern, tsMap := range merged {
+	for key, tsMap := range merged {
 		// Collect and sort timestamps.
 		timestamps := make([]int64, 0, len(tsMap))
 		for ts := range tsMap {
@@ -135,12 +139,18 @@ func HandleLokiPatterns(ctx context.Context, w http.ResponseWriter, results <-ch
 		}
 
 		out = append(out, LokiPatternEntry{
-			Pattern: pattern,
+			Pattern: key.pattern,
+			Level:   key.level,
 			Samples: samples,
 		})
 	}
 
-	sort.Slice(out, func(i, j int) bool { return out[i].Pattern < out[j].Pattern })
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Pattern != out[j].Pattern {
+			return out[i].Pattern < out[j].Pattern
+		}
+		return out[i].Level < out[j].Level
+	})
 
 	final := LokiPatternsResponse{
 		Status: "success",

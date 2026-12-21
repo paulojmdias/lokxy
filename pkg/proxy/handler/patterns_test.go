@@ -107,6 +107,30 @@ func TestHandleLokiPatterns_MergeAcrossBackends(t *testing.T) {
 	}
 }
 
+func TestHandleLokiPatterns_KeepsLevels(t *testing.T) {
+	bodies := []string{
+		`{"status":"success","data":[{"pattern":"A","level":"info","samples":[[10,1]]},{"pattern":"A","level":"error","samples":[[10,2]]}]}`,
+		`{"status":"success","data":[{"pattern":"A","level":"info","samples":[[10,4]]}]}`,
+		`{"status":"success","data":[{"pattern":"A","samples":[[10,8]]}]}`, // before Loki 3.6
+	}
+	results := make(chan *proxyresponse.BackendResponse, len(bodies))
+	for _, body := range bodies {
+		rec := httptest.NewRecorder()
+		rec.WriteString(body)
+		results <- wrapResponse(rec.Result())
+	}
+	close(results)
+
+	w := httptest.NewRecorder()
+	HandleLokiPatterns(t.Context(), w, results, nil, log.NewNopLogger())
+
+	require.JSONEq(t, `{"status":"success","data":[
+		{"pattern":"A","samples":[[10,8]]},
+		{"pattern":"A","level":"error","samples":[[10,2]]},
+		{"pattern":"A","level":"info","samples":[[10,5]]}
+	]}`, w.Body.String())
+}
+
 func TestHandleLokiPatterns_Empty(t *testing.T) {
 	logger := log.NewNopLogger()
 
