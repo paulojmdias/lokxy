@@ -102,7 +102,18 @@ func TestExtractQueries(t *testing.T) {
 				strings.NewReader(url.Values{"match[]": {`{b="2"}`}}.Encode()))
 			r.Header.Set("Content-Type", "application/x-www-form-urlencoded; charset=utf-8")
 			return r
-		}, EndpointSeries, []string{`{u="1"}`, `{b="2"}`}},
+		}, EndpointSeries, []string{`{b="2"}`, `{u="1"}`}},
+		{"duplicate query uses the first", func() *http.Request {
+			return httptest.NewRequest(http.MethodGet, "/x?query=%7B%7D&query=%7Ba%3D", nil)
+		}, EndpointQuery, []string{"{}"}},
+		{"empty first query wins", func() *http.Request {
+			return httptest.NewRequest(http.MethodGet, "/x?query=&query=%7B%7D", nil)
+		}, EndpointQuery, nil},
+		{"post body query wins over url", func() *http.Request {
+			r := httptest.NewRequest(http.MethodPost, "/x?query=%7Ba%3D", strings.NewReader(form))
+			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			return r
+		}, EndpointQueryRange, []string{`{a="b"}`}},
 		{"post json body ignored", func() *http.Request {
 			r := httptest.NewRequest(http.MethodPost, "/x?query="+url.QueryEscape(`{a="b"}`), strings.NewReader(`{"query":"100%"}`))
 			r.Header.Set("Content-Type", "application/json")
@@ -144,6 +155,15 @@ func TestExtractQueriesErrors(t *testing.T) {
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	_, err := ExtractQueries(r, EndpointQuery)
 	require.Error(t, err)
+
+	big := "query=" + strings.Repeat("a", maxFormSize)
+	r = httptest.NewRequest(http.MethodPost, "/x", strings.NewReader(big))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	_, err = ExtractQueries(r, EndpointQuery)
+	require.ErrorContains(t, err, "too large")
+	rest, rerr := io.ReadAll(r.Body)
+	require.NoError(t, rerr)
+	require.Equal(t, big, string(rest), "body is still fully readable")
 
 	r = httptest.NewRequest(http.MethodPost, "/x", strings.NewReader("query=%zz"))
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")

@@ -211,6 +211,7 @@ func (e *Engine) Evaluate(req Request) Decision {
 	}
 
 	d := Decision{ParseErr: parseErr}
+	accepted := false // a rule let the whole query through, so default_action does not apply
 rules:
 	for i := range e.rules {
 		r := &e.rules[i]
@@ -221,11 +222,16 @@ rules:
 		if !r.matches(req.Header, tags, groups, &matchedGroups) {
 			continue
 		}
+		coversAll := len(matchedGroups) == len(groups)
+		if r.Action == ActionAllow && !coversAll {
+			continue // allowing one selector must not exempt the others
+		}
 		fired := FiredRule{Name: r.Name, Action: r.Action, Enforcement: r.Enforcement, Outcome: OutcomeAllowed}
 
 		switch r.Action {
 		case ActionAllow:
 			d.FiredRules = append(d.FiredRules, fired)
+			accepted = true
 			break rules
 		case ActionBlock:
 			d.violate(r, nil)
@@ -238,13 +244,15 @@ rules:
 			if missing := r.missing(matchedGroups); len(missing) > 0 {
 				d.violate(r, missing)
 				fired.Outcome = OutcomeViolation
+			} else if coversAll {
+				accepted = true
 			}
 			d.FiredRules = append(d.FiredRules, fired)
 		}
 	}
 
 	// default_action only covers the default endpoint set so metadata endpoints (Drilldown) keep working.
-	if parseErr == nil && len(d.FiredRules) == 0 && e.cfg.DefaultAction == ModeBlock && slices.Contains(DefaultEndpoints, req.Pattern) {
+	if parseErr == nil && !accepted && e.cfg.DefaultAction == ModeBlock && slices.Contains(DefaultEndpoints, req.Pattern) {
 		d.Violations = append(d.Violations, Violation{Enforcement: EnforcementEnforce, Reason: e.cfg.DefaultReason})
 	}
 

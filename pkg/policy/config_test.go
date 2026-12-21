@@ -76,6 +76,8 @@ func TestRFCExample(t *testing.T) {
 	require.Equal(t, EnforcementWarn, c.Rules[2].Enforcement)
 	require.Equal(t, SourceQuery, c.Rules[1].When[0].Source)
 	require.Equal(t, DefaultReason, c.DefaultReason)
+	require.NotContains(t, c.Rules[2].Reason, "\n", "folded reason: > must not keep a trailing newline")
+	require.Equal(t, `Queries on the payments service must specify namespace, e.g. {service="payments", namespace="prod"}`, c.Rules[2].Reason)
 
 	_, err := Compile(parseCfg(t, rfcYAML))
 	require.NoError(t, err)

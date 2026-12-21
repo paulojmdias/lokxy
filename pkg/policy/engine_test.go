@@ -170,6 +170,30 @@ func TestAllowFirstBypasses(t *testing.T) {
 	require.Equal(t, ResultReject, d.Result)
 }
 
+func TestAllowMustCoverEverySelector(t *testing.T) {
+	rules := `
+  - name: allow-app
+    action: allow
+    when: [{name: app, values: [a]}]
+` + emptySel
+	e := engine(t, "", rules)
+	d := e.Evaluate(qr(`rate({app="a"}[5m]) / rate({}[5m])`))
+	require.Equal(t, ResultReject, d.Result)
+	require.Len(t, d.FiredRules, 1, "the partial allow does not fire")
+
+	d = e.Evaluate(qr(`rate({app="a"}[5m]) / rate({app="a", b="c"}[5m])`))
+	require.Equal(t, ResultPass, d.Result)
+	require.Equal(t, "allow-app", d.FiredRules[0].Name)
+}
+
+func TestDuplicateQueryCannotHideBroadQuery(t *testing.T) {
+	r := httptest.NewRequest(http.MethodGet, "/loki/api/v1/query?query=%7B%7D&query=%7Ba%3D", nil)
+	qs, err := ExtractQueries(r, EndpointQuery)
+	require.NoError(t, err)
+	d := engine(t, "", emptySel).Evaluate(Request{Pattern: EndpointQuery, Queries: qs})
+	require.Equal(t, ResultReject, d.Result)
+}
+
 func TestPerGroup(t *testing.T) {
 	e := engine(t, "", reqNS)
 	// second selector matches the rule's condition and lacks namespace
@@ -436,6 +460,15 @@ func TestDefaultAction(t *testing.T) {
 	for _, p := range []string{EndpointLabels, EndpointIndexVolume, EndpointDetectedFields, EndpointPatterns} {
 		require.Equal(t, ResultPass, e.Evaluate(Request{Pattern: p, Queries: []string{`{app="x"}`}}).Result, p)
 	}
+
+	// satisfied on one selector only: the other is still default-blocked
+	d = e.Evaluate(qr(`rate({service="payments", namespace="p"}[5m]) / rate({app="x"}[5m])`))
+	require.Equal(t, ResultReject, d.Result)
+
+	// a warn violation does not suppress the default
+	d = engine(t, "default_action: block", "\n  - {name: soft, action: block, reason: r}\n").Evaluate(qr(`{a="b"}`))
+	require.Equal(t, ResultReject, d.Result)
+	require.Len(t, d.Violations, 2)
 
 	// default reason fallback
 	d = engine(t, "default_action: block", "").Evaluate(qr(`{a="b"}`))

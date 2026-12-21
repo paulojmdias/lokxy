@@ -2,6 +2,7 @@ package policy
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
@@ -43,6 +44,9 @@ var KnownEndpoints = []string{
 	EndpointIndexVolume, EndpointIndexVolumeRng, EndpointPatterns, EndpointDetectedLabels,
 	EndpointDetectedFields, EndpointDetectedValues, EndpointLabels, EndpointLabelValues,
 }
+
+// maxFormSize matches net/http's ParseForm limit for form bodies.
+const maxFormSize = 10 << 20
 
 // group is the set of matchers of one stream selector.
 type group []*labels.Matcher
@@ -98,43 +102,53 @@ func isFormBody(r *http.Request) bool {
 	return mt == "application/x-www-form-urlencoded"
 }
 
-// ExtractQueries returns the LogQL strings carried by r for the route
-// pattern: every match[] value for /series, otherwise query. GET reads the
-// URL; for /series both match[] and match are read, and no match means `{}`,
-// as in Loki. POST also reads an application/x-www-form-urlencoded body, which is
+// ExtractQueries returns the LogQL strings Loki would run for the route
+// pattern: every match[] and match value for /series (none means `{}`),
+// otherwise only the first query value, as Loki uses r.Form.Get. GET reads the
+// URL. POST also reads, ahead of the URL as in net/http, an application/x-www-form-urlencoded body, which is
 // restored on r.Body (other bodies are left untouched). An absent
 // parameter yields no queries.
 func ExtractQueries(r *http.Request, pattern string) ([]string, error) {
 	vals := r.URL.Query()
 	if r.Method == http.MethodPost && isFormBody(r) {
-		body, err := io.ReadAll(r.Body)
-		_ = r.Body.Close()
-		r.Body = io.NopCloser(bytes.NewReader(body))
+		orig := r.Body
+		body, err := io.ReadAll(io.LimitReader(orig, maxFormSize+1))
+		// Put back everything read plus whatever is left, even when erroring.
+		r.Body = struct {
+			io.Reader
+			io.Closer
+		}{io.MultiReader(bytes.NewReader(body), orig), orig}
 		if err != nil {
 			return nil, fmt.Errorf("reading request body: %w", err)
+		}
+		if len(body) > maxFormSize {
+			return nil, errors.New("request body too large")
 		}
 		form, err := url.ParseQuery(string(body))
 		if err != nil {
 			return nil, fmt.Errorf("parsing form body: %w", err)
 		}
-		for k, v := range form {
-			vals[k] = append(vals[k], v...)
+		for k, v := range vals {
+			form[k] = append(form[k], v...)
 		}
+		vals = form
 	}
 
-	keys := []string{"query"}
-	if pattern == EndpointSeries {
-		keys = []string{"match[]", "match"} // Loki accepts both
+	if pattern != EndpointSeries {
+		if q := vals.Get("query"); q != "" {
+			return []string{q}, nil
+		}
+		return nil, nil
 	}
 	var out []string
-	for _, k := range keys {
+	for _, k := range []string{"match[]", "match"} { // Loki accepts both
 		for _, q := range vals[k] {
 			if q != "" {
 				out = append(out, q)
 			}
 		}
 	}
-	if pattern == EndpointSeries && len(out) == 0 {
+	if len(out) == 0 {
 		out = []string{"{}"} // Loki reads a series call with no match as {}
 	}
 	return out, nil

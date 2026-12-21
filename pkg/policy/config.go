@@ -44,6 +44,7 @@ const DefaultReason = "Query rejected by default policy"
 
 // Config is the query_policies section of the lokxy configuration.
 type Config struct {
+	// Enabled is checked by the caller; Compile and Evaluate ignore it.
 	Enabled       bool     `yaml:"enabled"`
 	DefaultAction string   `yaml:"default_action"`
 	DefaultReason string   `yaml:"default_reason"`
@@ -136,6 +137,7 @@ func (c *Config) applyDefaults() {
 	}
 	for i := range c.Rules {
 		r := &c.Rules[i]
+		r.Reason = strings.TrimSpace(r.Reason) // YAML `reason: >` keeps a trailing newline
 		if r.Enforcement == "" {
 			r.Enforcement = EnforcementWarn
 		}

@@ -159,8 +159,9 @@ A query can contain several independent stream selectors, for example
 `rate({app="a"}[5m]) / rate({app="b"}[5m])`. `syntax.MatcherGroups(expr)` returns one
 group per selector. **Query conditions and requirements are evaluated per group.** A rule
 whose query conditions match any group fires; a `require_matcher` rule must be satisfied
-by every group it matched. This prevents bypassing a rule by splitting a query across
-selectors.
+by every group it matched. An `allow` rule with query conditions is the exception: it fires
+only when **every** group matches. This prevents bypassing a rule by splitting a query
+across selectors.
 
 A query with **zero** selector groups (for example `vector(1)` or `vector(1)+vector(1)`)
 reads no logs. Query conditions never match it, including `empty_selector`. Rules that
@@ -176,18 +177,21 @@ Rules are evaluated in a **single pass, top to bottom, in declaration order**:
 ```
 violations  = []   # (rule, enforcement, message)
 injections  = []
+accepted    = false
 for each rule in declaration order:
   if the request's endpoint is not in rule.endpoints: continue
   if rule.when does not match: continue
   switch rule.action:
-    allow           -> stop evaluating further rules
+    allow           -> if the rule matched only some groups: continue (it did not fire)
+                       accepted = true; stop evaluating further rules
     block           -> record violation
                        if enforcement == enforce: stop evaluating further rules
     require_matcher -> for each group the rule matched, check rule.require;
                        record one violation listing every missing label
+                       if none is missing and the rule matched every group: accepted = true
     inject_matcher  -> record injection (applied after evaluation)
 
-if no rule matched at all, the endpoint is in the default endpoint set,
+if not accepted, the query parsed, the endpoint is in the default endpoint set,
 and default_action == block:
   record violation(default_reason, enforce)
 
@@ -210,6 +214,10 @@ Properties:
    one response, not through trial and error.
 5. **Decisions use the original query.** Injections are applied after evaluation, so an
    injected matcher can never satisfy a requirement.
+6. **Only a full pass suppresses `default_action: block`.** That means an `allow` that
+   fired, or a satisfied `require_matcher` that matched every group. Violations, including
+   `warn` ones, do not. If two `require_matcher` rules each cover a different selector of
+   one query, the default still blocks it.
 
 #### Alternative considered: grouped evaluation
 
@@ -358,6 +366,9 @@ When an endpoint's query parameter is missing (for example `/labels` without `qu
 query conditions do not match. The exception is `/series`: Loki reads a call with no
 `match` as `{}`, so Lokxy evaluates it as `{}` and `empty_selector` fires. Header and query-tag conditions still do.
 
+If `query` is repeated, only the first value is evaluated, with POST body values ahead of
+URL values. That is the one Loki runs. `/series` evaluates every value.
+
 `endpoints` only accepts the route patterns above; unknown values fail validation.
 
 **Unrouted paths.** Requests that match no route (inner mux pattern `/`) are forwarded
@@ -403,7 +414,7 @@ Policies live in the existing `config.yaml` under `query_policies`:
 ```yaml
 query_policies:
   enabled: true
-  default_action: allow      # allow | block: applies when no rule matched, and only on the
+  default_action: allow      # allow | block: applies when no rule accepted the query, only on the
                              # default endpoint set (metadata endpoints are never default-blocked)
   default_reason: ""         # message when default_action is block;
                              # defaults to "Query rejected by default policy"
