@@ -20,7 +20,7 @@ scrape_configs:
 |---|---|---|
 | `lokxy_request_count_total` | counter | Requests sent to backends |
 | `lokxy_request_duration_seconds` | histogram | Time until a backend's response headers arrive |
-| `lokxy_request_failures_total` | counter | Requests that got no usable response, such as connection errors and timeouts |
+| `lokxy_request_failures_total` | counter | Requests that got no usable response, such as connection errors, timeouts and bodies Lokxy cannot read |
 | `lokxy_request_degraded_total` | counter | Failures that did not fail the query |
 
 They count requests to backends, not requests from clients: one query over three backends adds three.
@@ -31,6 +31,13 @@ Each one has these labels:
 | `server_group` | The `name` of the backend |
 | `path` | The route, such as `/loki/api/v1/label/{name}/values`. `/` is any path without a [route of its own](api.md#other-paths). |
 | `method` | The HTTP method |
+
+On the patterns, index volume, detected labels and detected fields endpoints, a response that arrives
+but cannot be used also raises `lokxy_request_failures_total`, with an extra `error_type` label:
+`nil_response`, `read_body_failed` or `json_unmarshal_failed`. Other failures, such as connection
+errors, do not have this label.
+
+> In v0.9.0, failures with an `error_type` have no `server_group`.
 
 `lokxy_request_failures_total` does not count error responses. A backend that answers with a `500` does
 not raise it. For a required backend, look at the `Backend returned error response` line in the Lokxy

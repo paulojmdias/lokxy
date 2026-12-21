@@ -1047,6 +1047,59 @@ func TestFanout_HeaderLoggingRedactsSensitiveValues(t *testing.T) {
 	require.Contains(t, buf.String(), "REDACTED")
 }
 
+func TestReadFailuresHaveServerGroup(t *testing.T) {
+	reader := sdkmetric.NewManualReader()
+	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+	otel.SetMeterProvider(mp)
+	require.NoError(t, metrics.Reinitialize())
+	t.Cleanup(func() { _ = mp.Shutdown(context.Background()) })
+
+	paths := []string{
+		"/loki/api/v1/patterns",
+		"/loki/api/v1/detected_labels",
+		"/loki/api/v1/detected_fields",
+		"/loki/api/v1/detected_field/level/values",
+		"/loki/api/v1/index/volume",
+		"/loki/api/v1/index/volume_range",
+	}
+	routes := map[string]http.HandlerFunc{}
+	for _, path := range paths {
+		routes[path] = func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.RawQuery == "truncated" {
+				w.Header().Set("Content-Length", "100")
+			}
+			_, _ = io.WriteString(w, "not json")
+		}
+	}
+	srv := mkUpstreamServer(t, routes)
+	defer srv.Close()
+
+	config := mkConfig(srv.URL)
+	mux := mustMux(t, log.NewNopLogger(), config)
+	for _, path := range paths {
+		mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, path, nil))
+		mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, path+"?truncated", nil))
+	}
+
+	var rm metricdata.ResourceMetrics
+	require.NoError(t, reader.Collect(context.Background(), &rm))
+	failed := map[string]bool{}
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			if m.Name != "lokxy_request_failures_total" {
+				continue
+			}
+			for _, dp := range m.Data.(metricdata.Sum[int64]).DataPoints {
+				path, _ := dp.Attributes.Value("path")
+				group, _ := dp.Attributes.Value("server_group")
+				require.Equal(t, config.ServerGroups[0].Name, group.AsString(), "path %s", path.AsString())
+				failed[path.AsString()] = true
+			}
+		}
+	}
+	require.Len(t, failed, len(paths))
+}
+
 func TestMetricPathLabel_UsesRoutePattern(t *testing.T) {
 	// Set up a real OTel meter with a ManualReader so we can inspect attributes.
 	reader := sdkmetric.NewManualReader()
