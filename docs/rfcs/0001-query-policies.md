@@ -191,7 +191,8 @@ for each rule in declaration order:
                        if enforcement == enforce: stop evaluating further rules
     require_matcher -> for each group the rule matched, check rule.require;
                        record one violation listing every missing label
-                       if none is missing and the rule matched every group: accepted = true
+                       if none is missing and the rule matched every group (at least one):
+                         accepted = true
     inject_matcher  -> record injection (applied after evaluation)
 
 if not accepted, the query parsed, the endpoint is in the default endpoint set,
@@ -222,7 +223,8 @@ Properties:
    `warn` ones, do not. If two `require_matcher` rules each cover a different selector of
    one query, the default still blocks it. A query with no selector (`vector(1)`) reads no
    logs, so the default does not apply to it. A request with no query at all is still
-   default-blocked: there is nothing to evaluate, and Loki would reject it anyway.
+   default-blocked, even when an unconditional `require_matcher` matches it: zero groups
+   means nothing was checked, and Loki would reject the request anyway.
 
 #### Alternative considered: grouped evaluation
 
@@ -266,7 +268,10 @@ group needs at least one matcher on `name` of an allowed type. Then, for each ma
 Matchers are compiled once per rule when the config loads. Per request, only the user's
 matchers are built (by the parser).
 
-**Catch-all matchers** are `=~".*"`, `=~".+"`, `=~".*?"`, `=~".+?"`, `!=""` and `!~""`.
+**Catch-all matchers** are `!=""`, `!~""`, and any `=~` that matches one of two probe values
+no real stream carries: `"\x00\x7f"` and `"qzx0probe9lokxy"`. That covers `.*`, `.+`, `(.+)`,
+`.{1,}`, `[\s\S]+`, `\S+`, `\w+` and `[a-z0-9-]+`, while `prod-.+` still narrows. The same
+test applies to `empty_selector` and to requirements.
 `empty_selector` matches a group with no matcher that narrows it. Only a positive matcher
 (`=`, `=~`) that is not a catch-all and does not accept the empty string narrows. Catch-alls,
 matchers accepting `""` (`foo=""`, `foo=~"a*"`) and every negative matcher (`!=`, `!~`) do
@@ -429,21 +434,30 @@ parsing, because parsing dominates the cost of an evaluation.
 Queries over Loki's 128 KB parser limit fail to parse in Lokxy and would also be rejected
 by Loki, so they need no special handling.
 
-Loki's lexer is quadratic in one case: an identifier spelled like a function (`rate`,
-`count`, `bytes`, `ip`, ...) that is not followed by `(`, `by` or `without` makes it read
-to the end of the query, so a selector with many labels named `rate` is cubic. 2,000 of
-them (18 KB) take about 90 seconds to parse. Each such identifier costs about the square
-of the bytes after it, so even one is expensive in a long query: `| duration > 10s`
-followed by a 120 KB regex alternation takes Loki about 4 seconds to lex.
+Within that limit, parsing can still be expensive in two ways:
 
-Before parsing, Lokxy estimates that cost in one linear pass. The budget (about 300 ms of
-lexing) is per request, so the selectors of one `/series` call share it. A request over
-budget is always rejected, before any rule runs. It is not treated as a parse error:
+- **Loki's lexer is quadratic** in one case: an identifier spelled like a function (`rate`,
+  `count`, `bytes`, `ip`, ...) that is not followed by `(`, `by` or `without` makes it read
+  to the end of the query. Each one costs about the square of the bytes after it, so a
+  selector with 2,000 labels named `rate` (18 KB) takes about 90 seconds to parse, and a
+  single `| duration > 10s` before a 120 KB regex alternation takes about 4 seconds. After
+  a number, Loki takes the duration or bytes units and lexes the rest as an identifier, so
+  `rate` written straight after `5m` costs the same as a bare `rate`.
+- **Regexes are compiled while parsing**, and counted repetitions expand: 1,000 matchers
+  `=~"(error|warn|info|debug|trace){500}"` (40 KB) take 390 ms and allocate 3.2 GB.
+
+Before parsing, Lokxy estimates the cost in one linear pass. It follows Loki's scanner on
+strings, char literals and comments, and errs high where they differ. It charges a fixed
+cost per selector, a cost per byte, the lexer's quadratic term, and the expanded size of
+every string as a regex, with weights measured against Loki's parser. The budget (about
+300 ms of parsing) is per request: every selector of a `/series` call is checked against the shared
+budget before any of them is parsed, so a malformed first selector cannot hide a costly
+one. A request over budget is always rejected, before any rule runs. It is not treated as a parse error:
 with `on_parse_error: allow`, that would forward it past every query rule, and every
 backend would pay the same cost. In practice, one uncalled function name fits with up to
-about 30 KB of query after it, and queries without one are never affected however long they
-are. Moving such filters to the end of the query (`|~ "long regex" | duration > 10s`)
-makes them cheap.
+about 30 KB of query after it, about 500 matchers like the one above fit, and a 100 KB
+query with neither uses well under a tenth of the budget. Moving such filters to the end
+of the query (`|~ "long regex" | duration > 10s`) makes them cheap.
 
 ### Header trust
 
@@ -729,13 +743,16 @@ Everything needed to roll out guardrails safely:
   such as `2.5KiB` through `String()`. Only queries that an injection actually changes are
   re-serialized, which limits exposure to metric queries that contain byte literals and
   get a matcher injected.
-- **`empty_selector` is a heuristic.** It catches common catch-all patterns, not regex
-  equivalence in general: `=~"[\\s\\S]+"` is not detected. Operators can add `block`
-  rules with `regex` conditions for such patterns.
+- **Catch-all detection is a heuristic**, for both `empty_selector` and requirements. A
+  regex that misses both probe values but still matches nearly everything, such as
+  `=~"[^q\\x00].*"`, is not detected. Operators can add `block` rules with `regex`
+  conditions for such patterns.
 - **Parser version skew.** Lokxy's vendored parser can lag the backends. With
   `on_parse_error: allow`, queries using newer syntax are forwarded unevaluated.
-- **The parse-cost guard mirrors Loki's lexer.** It copies Loki's table of function names;
-  a function added in a newer Loki is not counted until the table is updated. It runs only
+- **The parse-cost guard mirrors Loki's parser.** It copies Loki's table of function names;
+  a function added in a newer Loki is not counted until the table is updated. Its weights
+  were measured on one laptop with Loki v3.7.9, so the budget is about 300 ms there, not
+  everywhere. It runs only
   when Lokxy parses the query, that is when a rule or setting needs it; otherwise a costly
   query is forwarded and each backend Loki parses it at full cost. A long query with an
   uncalled function name early on (see "Parse errors") is rejected even if it is

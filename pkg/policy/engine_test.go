@@ -59,6 +59,10 @@ func TestEvaluateRequire(t *testing.T) {
 		{"present", reqNS, `{service="payments", namespace="prod"}`, ResultPass},
 		{"present regex", reqNS, `{service="payments", namespace=~"prod.*"}`, ResultPass},
 		{"catch-all does not satisfy", reqNS, `{service="payments", namespace=~".+"}`, ResultReject},
+		{"grouped catch-all does not satisfy", reqNS, `{service="payments", namespace=~"(.+)"}`, ResultReject},
+		{"counted catch-all does not satisfy", reqNS, `{service="payments", namespace=~".{1,}"}`, ResultReject},
+		{"word-class catch-all does not satisfy", reqNS, `{service="payments", namespace=~"[a-z0-9-]+"}`, ResultReject},
+		{"narrow regex satisfies", reqNS, `{service="payments", namespace=~"prod-.+"}`, ResultPass},
 		{"negative does not satisfy", reqNS, `{service="payments", namespace!="x"}`, ResultReject},
 		{"rule not matched", reqNS, `{service="other"}`, ResultPass},
 	}
@@ -560,7 +564,11 @@ func TestEmptySelectorIgnoresEmptyAcceptingMatchers(t *testing.T) {
 		`{app="x", foo!="y"}`:     ResultPass,
 		`{app=~"x.+", foo!="y"}`:  ResultPass,
 		`{app=~"[\\s\\S]*"}`:      ResultReject, // accepts "", so it does not narrow
-		`{app=~"[\\s\\S]+"}`:      ResultPass,   // known limitation: not a listed catch-all
+		`{app=~"[\\s\\S]+"}`:      ResultReject, // matches a probe value
+		`{app=~"(.+)"}`:           ResultReject,
+		`{app=~"\\w{1,}"}`:        ResultReject,
+		`{app=~"prod-.+"}`:        ResultPass,
+		`{app=~"[^q\\x00].*"}`:    ResultPass, // known limitation: misses both probes
 	} {
 		require.Equal(t, want, e.Evaluate(qr(q)).Result, q)
 	}
@@ -775,6 +783,9 @@ func TestTooCostlyQueryAlwaysRejected(t *testing.T) {
 	for _, q := range []string{
 		`{} | duration > 0s # ` + tail,
 		"{" + strings.TrimSuffix(strings.Repeat(`rate="x",`, 2000), ",") + "}",
+		"{'\\\n=\"x\"," + strings.TrimSuffix(strings.Repeat(`rate="x",`, 2000), ",") + "}",
+		`{} | x > 5mrate # ` + tail,
+		"{" + strings.Repeat(`a=~"(error|warn|info|debug|trace){500}",`, 1000) + `b="c"}`,
 	} {
 		start := time.Now()
 		d := e.Evaluate(Request{Pattern: EndpointQueryRange, Queries: []string{q}, Header: http.Header{"X-Admin": {"1"}}})
@@ -797,6 +808,25 @@ func TestLexBudgetIsPerRequest(t *testing.T) {
 	d := e.Evaluate(Request{Pattern: EndpointSeries, Queries: []string{sel(0), sel(1), sel(2)}})
 	require.Equal(t, ResultReject, d.Result)
 	require.Contains(t, d.Message(), "too costly to parse")
+}
+
+func TestLexBudgetCoversSelectorsAfterAParseError(t *testing.T) {
+	e := engine(t, "", emptySel+"    endpoints: [/loki/api/v1/series]\n") // on_parse_error: allow
+	costly := `{app="x"} | duration > 0s # ` + strings.Repeat("a", 40000)
+	d := e.Evaluate(Request{Pattern: EndpointSeries, Queries: []string{`{app=`, costly}})
+	require.Equal(t, ResultReject, d.Result)
+	require.Contains(t, d.Message(), "too costly to parse")
+}
+
+func TestRequireOnNoQueryDoesNotSuppressDefault(t *testing.T) {
+	e := engine(t, "default_action: block", `
+  - name: ns
+    action: require_matcher
+    reason: r
+    require: [{name: namespace}]`)
+	// zero groups means nothing was checked, so the default still applies
+	require.Equal(t, ResultReject, e.Evaluate(Request{Pattern: EndpointQueryRange}).Result)
+	require.Equal(t, ResultPass, e.Evaluate(qr(`{namespace="a"}`)).Result)
 }
 
 func TestUnrouted(t *testing.T) {

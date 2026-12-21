@@ -220,12 +220,15 @@ func (e *Engine) Evaluate(req Request) Decision {
 	}
 	var groups []group
 	var parseErr error
-	budget := maxLexCost // per request, so many /series selectors cannot add up
+	// Budget the whole request before parsing: a bad selector stops parsing, not the check.
+	budget := maxParseCost // per request, so many /series selectors cannot add up
 	for _, q := range queries {
-		if budget -= lexCost(q, budget); budget < 0 {
+		if budget -= parseCost(q, budget); budget < 0 {
 			// Always enforced: as a parse error, on_parse_error: allow would forward it past every query rule.
 			return Decision{Result: ResultReject, Violations: []Violation{{Enforcement: EnforcementEnforce, Reason: tooCostly}}}
 		}
+	}
+	for _, q := range queries {
 		g, err := parseGroups(q)
 		if err != nil {
 			// No groups: query conditions cannot match, header and query_tag rules still run.
@@ -279,8 +282,8 @@ rules:
 			if missing := r.missing(matchedGroups); len(missing) > 0 {
 				d.violate(r, missing)
 				fired.Outcome = OutcomeViolation
-			} else if coversAll {
-				accepted = true
+			} else if coversAll && len(groups) > 0 {
+				accepted = true // zero groups (no query) checked nothing
 			}
 			d.FiredRules = append(d.FiredRules, fired)
 		}
