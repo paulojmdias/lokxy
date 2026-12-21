@@ -129,7 +129,7 @@ func TestProxy_DetectedFieldValues_PathExtractionAndMerge(t *testing.T) {
 	s1 := mkUpstreamServer(t, map[string]http.HandlerFunc{
 		upPath: func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
-			io.WriteString(w, `{"field":"ignored","values":[{"value":"X","count":1},{"value":"Y","count":2}]}`)
+			io.WriteString(w, `{"limit":1000,"values":["Y","X"]}`)
 		},
 	})
 	defer s1.Close()
@@ -137,7 +137,7 @@ func TestProxy_DetectedFieldValues_PathExtractionAndMerge(t *testing.T) {
 	s2 := mkUpstreamServer(t, map[string]http.HandlerFunc{
 		upPath: func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
-			io.WriteString(w, `{"field":"ignored","values":[{"value":"X","count":3}]}`)
+			io.WriteString(w, `{"limit":1000,"values":["X"]}`)
 		},
 	})
 	defer s2.Close()
@@ -153,22 +153,7 @@ func TestProxy_DetectedFieldValues_PathExtractionAndMerge(t *testing.T) {
 	mustMux(t, logger, config).ServeHTTP(rr, req)
 	require.Equal(t, http.StatusOK, rr.Code)
 
-	var out struct {
-		Field  string `json:"field"`
-		Values []struct {
-			Value string `json:"value"`
-			Count int    `json:"count"`
-		} `json:"values"`
-	}
-	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &out))
-
-	require.Equal(t, "foo/bar", out.Field)
-	values := map[string]int{}
-	for _, v := range out.Values {
-		values[v.Value] = v.Count
-	}
-	require.Equal(t, 4, values["X"])
-	require.Equal(t, 2, values["Y"])
+	require.JSONEq(t, `{"field":"foo/bar","values":["X","Y"],"limit":1000}`, rr.Body.String())
 }
 
 func TestProxy_UnknownPath_ForwardsFirstResponseWithGzipBody(t *testing.T) {

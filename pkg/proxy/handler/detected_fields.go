@@ -34,17 +34,12 @@ type LokiDetectedFieldsOut struct {
 	Limit  *int               `json:"limit,omitempty"`
 }
 
-// DetectedFieldValue represents one field value and its count
-type DetectedFieldValue struct {
-	Value string `json:"value"`
-	Count int    `json:"count"`
-}
-
-// LokiDetectedFieldValuesResponse represents detected_field/{name}/values response
-// We keep "field" for output to be stable w/ your router param, but accept upstream "label".
+// LokiDetectedFieldValuesResponse represents the detected_field/{name}/values
+// response. Field is added by lokxy; Loki returns only the values and the limit.
 type LokiDetectedFieldValuesResponse struct {
-	Field  string               `json:"field"`
-	Values []DetectedFieldValue `json:"values"`
+	Field  string   `json:"field"`
+	Values []string `json:"values"`
+	Limit  *int     `json:"limit,omitempty"`
 }
 
 // ===================== Input variants we accept =====================
@@ -68,17 +63,6 @@ type detectedFieldsInB struct {
 		Label       string `json:"label"`
 		Cardinality int    `json:"cardinality"`
 	} `json:"detectedFields"`
-}
-
-// Values input variant(s)
-type detectedFieldValuesIn struct {
-	// upstream may return "field" or "label"—we read either
-	Field  string `json:"field"`
-	Label  string `json:"label"`
-	Values []struct {
-		Value string `json:"value"`
-		Count int    `json:"count"`
-	} `json:"values"`
 }
 
 // fieldAgg accumulates cardinality, first non-empty type, and a set of parsers.
@@ -214,13 +198,13 @@ func HandleLokiDetectedFields(ctx context.Context, w http.ResponseWriter, result
 	encSpan.End()
 }
 
-// HandleLokiDetectedFieldValues aggregates values for a given detected field.
-// Accepts upstream envelopes using either "field" or "label" as the name key.
+// HandleLokiDetectedFieldValues merges the distinct values of a given detected field.
 func HandleLokiDetectedFieldValues(ctx context.Context, w http.ResponseWriter, results <-chan *proxyresponse.BackendResponse, fieldName string, logger log.Logger) {
 	ctx, span := traces.CreateSpan(ctx, "handle_detected_field_values")
 	defer span.End()
 
-	merged := make(map[string]int)
+	merged := make(map[string]struct{})
+	var limit *int // keep the first non-nil limit we see
 
 	for backendResp := range results {
 		resp := backendResp.Response
@@ -259,7 +243,7 @@ func HandleLokiDetectedFieldValues(ctx context.Context, w http.ResponseWriter, r
 		}
 		level.Debug(logger).Log("msg", "received detected_field values body", "body", string(body))
 
-		var in detectedFieldValuesIn
+		var in LokiDetectedFieldValuesResponse
 		if err := json.Unmarshal(body, &in); err != nil {
 			_, errSpan := traces.CreateSpan(ctx, "detected_field_values.unmarshal")
 			errSpan.RecordError(err)
@@ -276,20 +260,22 @@ func HandleLokiDetectedFieldValues(ctx context.Context, w http.ResponseWriter, r
 			continue
 		}
 
-		// NOTE: We ignore in.Field/Label for the name as we rely on the fieldName input
 		for _, v := range in.Values {
-			merged[v.Value] += v.Count
+			merged[v] = struct{}{}
+		}
+		if limit == nil {
+			limit = in.Limit
 		}
 	}
 
-	final := make([]DetectedFieldValue, 0, len(merged))
-	for val, cnt := range merged {
-		final = append(final, DetectedFieldValue{Value: val, Count: cnt})
+	values := make([]string, 0, len(merged))
+	for v := range merged {
+		values = append(values, v)
 	}
-	sort.Slice(final, func(i, j int) bool { return final[i].Value < final[j].Value })
+	sort.Strings(values)
 
 	// Use the field name from the URL/router (fieldName) for the output
-	resp := LokiDetectedFieldValuesResponse{Field: fieldName, Values: final}
+	resp := LokiDetectedFieldValuesResponse{Field: fieldName, Values: values, Limit: limit}
 	w.Header().Set("Content-Type", "application/json")
 
 	_, encSpan := traces.CreateSpan(ctx, "detected_field_values.encode_response")

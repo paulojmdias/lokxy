@@ -139,43 +139,12 @@ func TestDetectedFields_InvalidJSONAndReaderErr(t *testing.T) {
 
 // ----------------- /detected_field/{name}/values tests -----------------
 
-func TestDetectedFieldValues_SingleAndSorted(t *testing.T) {
-	logger := log.NewNopLogger()
-	fieldName := "job"
-
-	body := `{
-		"label":"job",
-		"values":[
-			{"value":"api","count":2},
-			{"value":"worker","count":1}
-		]
-	}`
-
-	results := make(chan *proxyresponse.BackendResponse, 1)
-	rec := httptest.NewRecorder()
-	rec.WriteString(body)
-	results <- wrapResponse(rec.Result())
-	close(results)
-
-	w := httptest.NewRecorder()
-	HandleLokiDetectedFieldValues(t.Context(), w, results, fieldName, logger)
-
-	var out LokiDetectedFieldValuesResponse
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &out))
-
-	require.Equal(t, fieldName, out.Field)
-	for i := 1; i < len(out.Values); i++ {
-		require.LessOrEqual(t, out.Values[i-1].Value, out.Values[i].Value, "values not sorted")
-	}
-}
-
 func TestDetectedFieldValues_MergeAcrossBackends(t *testing.T) {
-	logger := log.NewNopLogger()
-	fieldName := "job"
-
+	// Responses as returned by Loki 3.7; a backend without the field returns an empty object.
 	responses := []string{
-		`{"field":"job","values":[{"value":"api","count":2},{"value":"worker","count":1}]}`,
-		`{"label":"job","values":[{"value":"api","count":3},{"value":"scheduler","count":4}]}`,
+		`{"limit":1000,"values":["worker","api"]}`,
+		`{}`,
+		`{"limit":1000,"values":["scheduler","api"]}`,
 	}
 
 	results := make(chan *proxyresponse.BackendResponse, len(responses))
@@ -187,18 +156,9 @@ func TestDetectedFieldValues_MergeAcrossBackends(t *testing.T) {
 	close(results)
 
 	w := httptest.NewRecorder()
-	HandleLokiDetectedFieldValues(t.Context(), w, results, fieldName, logger)
+	HandleLokiDetectedFieldValues(t.Context(), w, results, "job", log.NewNopLogger())
 
-	var out LokiDetectedFieldValuesResponse
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &out))
-
-	want := map[string]int{"api": 5, "worker": 1, "scheduler": 4}
-	require.Len(t, out.Values, len(want))
-	got := map[string]int{}
-	for _, v := range out.Values {
-		got[v.Value] = v.Count
-	}
-	require.Equal(t, want, got)
+	require.JSONEq(t, `{"field":"job","values":["api","scheduler","worker"],"limit":1000}`, w.Body.String())
 }
 
 func TestDetectedFieldValues_InvalidJSONAndReaderErr(t *testing.T) {
