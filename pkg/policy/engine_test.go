@@ -66,6 +66,25 @@ func TestEvaluateRequire(t *testing.T) {
 	}
 }
 
+func TestRequireRejectsEmptyAcceptingMatchers(t *testing.T) {
+	e := engine(t, "", reqNS)
+	for _, q := range []string{
+		`{service="payments", namespace=""}`,
+		`{service="payments", namespace=~"a*"}`,
+		`{service="payments", namespace=~"a?"}`,
+	} {
+		require.Equal(t, ResultReject, e.Evaluate(qr(q)).Result, q)
+	}
+	require.Equal(t, ResultPass, e.Evaluate(qr(`{service="payments", namespace="a"}`)).Result)
+
+	rules := `
+  - {name: r, action: require_matcher, enforcement: enforce, reason: x, require: [{name: ns, allow_catch_all: true}]}
+`
+	e = engine(t, "", rules)
+	require.Equal(t, ResultPass, e.Evaluate(qr(`{ns=~".*"}`)).Result, "catch-all allowed on request")
+	require.Equal(t, ResultReject, e.Evaluate(qr(`{ns=""}`)).Result)
+}
+
 func TestAllowCatchAll(t *testing.T) {
 	rules := `
   - name: r

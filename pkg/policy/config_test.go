@@ -142,6 +142,8 @@ func TestValidateErrors(t *testing.T) {
 		{"empty_selector with absent", rule("    when: [{absent: true, empty_selector: true}]\n"), "empty_selector cannot"},
 		{"condition no name", rule("    when: [{values: [a]}]\n"), "name is required"},
 		{"absent with values", rule("    when: [{name: x, absent: true, values: [a]}]\n"), "absent cannot"},
+		{"allow with regex", "rules:\n  - {name: a, action: allow, when: [{name: x, regex: pay}]}\n", "allow rule's query condition"},
+		{"allow with bare name", "rules:\n  - {name: a, action: allow, when: [{name: x}]}\n", "allow rule's query condition"},
 		{"require empty", "rules:\n  - {name: a, action: require_matcher, reason: r}\n", "at least one"},
 		{"require no name", "rules:\n  - {name: a, action: require_matcher, reason: r, require: [{types: ['=']}]}\n", "require[0]: name is required"},
 		{"require bad type", "rules:\n  - {name: a, action: require_matcher, reason: r, require: [{name: x, types: ['<']}]}\n", "invalid matcher type"},

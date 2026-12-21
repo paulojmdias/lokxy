@@ -420,9 +420,20 @@ func (r *compiledRule) missing(groups []group) []string {
 
 func satisfies(g group, q Requirement) bool {
 	for _, m := range g {
-		if m.Name == q.Name && slices.Contains(q.Types, m.Type.String()) && (q.AllowCatchAll || !isCatchAll(m)) {
-			return true
+		if m.Name != q.Name || !slices.Contains(q.Types, m.Type.String()) {
+			continue
 		}
+		if isCatchAll(m) {
+			if q.AllowCatchAll {
+				return true
+			}
+			continue
+		}
+		// namespace="" or namespace=~"a*" accept "": Loki only filters on them after fetching chunks.
+		if (m.Type == labels.MatchEqual || m.Type == labels.MatchRegexp) && m.Matches("") {
+			continue
+		}
+		return true
 	}
 	return false
 }

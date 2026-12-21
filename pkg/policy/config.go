@@ -212,6 +212,11 @@ func (r *Rule) validate() error {
 		if err := r.When[j].validate(); err != nil {
 			return fmt.Errorf("when[%d]: %w", j, err)
 		}
+		if r.Action == ActionAllow && r.When[j].Source == SourceQuery && !r.When[j].allowSafe() {
+			return fmt.Errorf("when[%d]: an allow rule's query condition must use values, absent or empty_selector; "+
+				"regex or a bare name also matches broader selectors such as {%s=~\".+\"} or {%s!=\"x\"}",
+				j, r.When[j].Name, r.When[j].Name)
+		}
 	}
 
 	if r.Action == ActionRequireMatcher {
@@ -268,6 +273,13 @@ func (c *Condition) validate() error {
 		return errors.New("absent cannot be combined with values, regex or types")
 	}
 	return nil
+}
+
+// allowSafe reports whether a query condition can sit in an allow rule: values
+// (matched by containment), absent, or empty_selector. regex and a bare name
+// also fire on broader selectors and would skip every later rule.
+func (c *Condition) allowSafe() bool {
+	return c.EmptySelector || c.Absent || len(c.Values) > 0
 }
 
 func checkTypes(types []string) error {

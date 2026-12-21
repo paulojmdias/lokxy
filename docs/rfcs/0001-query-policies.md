@@ -288,6 +288,10 @@ constrain:
 Without `allow_catch_all: false`, `{service="payments", namespace=~".+"}` would satisfy
 "require namespace" while scanning every namespace.
 
+A matcher that accepts the empty string (`namespace=""`, `namespace=~"a*"`) never satisfies a
+requirement either: it does not narrow the query, and Loki only filters on it after fetching
+chunks. (With `allow_catch_all: true`, catch-all matchers still count.)
+
 ### Injections (`inject`)
 
 Used by `inject_matcher` (Phase 2):
@@ -535,6 +539,8 @@ snapshot stays active. Checks:
 - `regex` values and injected `=~`/`!~` values compile.
 - `values` and `regex` are not both set; `empty_selector` is not combined with other
   query fields; `types`, `absent` and `empty_selector` are only used with `source: query`.
+- Query conditions of `allow` rules use `values`, `absent` or `empty_selector`; `regex` or a
+  bare `name` would also match broader selectors and skip every later rule.
 - `require` is set only, and always, on `require_matcher`; `inject` likewise for
   `inject_matcher`.
 - `endpoints` only contains known route patterns.
