@@ -143,6 +143,11 @@ func TestLoadConfig(t *testing.T) {
 			wantErr:    true,
 		},
 		{
+			name:       "invalid duplicate key",
+			configFile: "testdata/invalid_duplicate_key.yaml",
+			wantErr:    true,
+		},
+		{
 			name:       "non-existent file",
 			configFile: "testdata/does_not_exist.yaml",
 			wantErr:    true,
