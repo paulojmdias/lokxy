@@ -138,8 +138,6 @@ type Engine struct {
 	cfg    Config
 	rules  []compiledRule
 	hasTag bool
-	// defaults snapshots DefaultEndpoints so later changes to the exported slice cannot affect a compiled engine.
-	defaults []string
 	// needsQuery marks the endpoints where the parsed query matters: a rule reads it,
 	// or default_action: block applies there (it only applies to queries that parse).
 	needsQuery map[string]bool
@@ -169,7 +167,6 @@ func Compile(cfg Config) (*Engine, error) {
 	e := &Engine{
 		cfg:        cfg,
 		rules:      make([]compiledRule, 0, len(cfg.Rules)),
-		defaults:   slices.Clone(DefaultEndpoints),
 		needsQuery: map[string]bool{},
 	}
 	for _, r := range cfg.Rules {
@@ -199,7 +196,7 @@ func Compile(cfg Config) (*Engine, error) {
 		e.rules = append(e.rules, cr)
 	}
 	if cfg.DefaultAction == ModeBlock {
-		for _, ep := range e.defaults {
+		for _, ep := range defaultEndpoints {
 			e.needsQuery[ep] = true
 		}
 	}
@@ -294,7 +291,7 @@ rules:
 	}
 
 	// default_action only covers the default endpoint set so metadata endpoints (Drilldown) keep working.
-	if parseErr == nil && !accepted && e.cfg.DefaultAction == ModeBlock && slices.Contains(e.defaults, req.Pattern) {
+	if parseErr == nil && !accepted && e.cfg.DefaultAction == ModeBlock && slices.Contains(defaultEndpoints, req.Pattern) {
 		d.Violations = append(d.Violations, Violation{Enforcement: EnforcementEnforce, Reason: e.cfg.DefaultReason})
 	}
 

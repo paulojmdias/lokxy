@@ -33,13 +33,14 @@ const (
 	PatternUnrouted = "/"
 )
 
-// DefaultEndpoints is the endpoint set of a rule that lists none.
-var DefaultEndpoints = []string{
+// defaultEndpoints is the endpoint set of a rule that lists none. Unexported so
+// nothing outside the package can change it under a compiled engine.
+var defaultEndpoints = []string{
 	EndpointQuery, EndpointQueryRange, EndpointTail, EndpointSeries, EndpointIndexStats,
 }
 
-// KnownEndpoints lists every route pattern a rule may name.
-var KnownEndpoints = []string{
+// knownEndpoints lists every route pattern a rule may name.
+var knownEndpoints = []string{
 	EndpointQuery, EndpointQueryRange, EndpointTail, EndpointSeries, EndpointIndexStats,
 	EndpointIndexVolume, EndpointIndexVolumeRng, EndpointPatterns, EndpointDetectedLabels,
 	EndpointDetectedFields, EndpointDetectedValues, EndpointLabels, EndpointLabelValues,

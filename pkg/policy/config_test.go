@@ -71,7 +71,7 @@ func TestRFCExample(t *testing.T) {
 	require.NoError(t, c.Validate())
 	require.Len(t, c.Rules, 4)
 	require.Equal(t, []string{"sre-bot"}, c.Rules[0].When[0].Values)
-	require.Equal(t, DefaultEndpoints, c.Rules[0].Endpoints)
+	require.Equal(t, defaultEndpoints, c.Rules[0].Endpoints)
 	require.Equal(t, DefaultRequireTypes, c.Rules[2].Require[0].Types)
 	require.Equal(t, EnforcementWarn, c.Rules[2].Enforcement)
 	require.Equal(t, SourceQuery, c.Rules[1].When[0].Source)
@@ -134,6 +134,7 @@ func TestValidateErrors(t *testing.T) {
 		{"bad source", rule("    when: [{source: nope, name: x}]\n"), "invalid source"},
 		{"values and regex", rule("    when: [{name: x, values: [a], regex: b}]\n"), "mutually exclusive"},
 		{"bad regex", rule("    when: [{name: x, regex: '('}]\n"), "invalid regex"},
+		{"regex balanced only by anchoring", rule("    when: [{name: x, regex: 'foo)|(bar'}]\n"), "invalid regex"},
 		{"types on header", rule("    when: [{source: header, name: x, types: ['=']}]\n"), "only valid with source query"},
 		{"absent on tag", rule("    when: [{source: query_tag, name: x, absent: true}]\n"), "only valid with source query"},
 		{"empty_selector on header", rule("    when: [{source: header, empty_selector: true}]\n"), "only valid with source query"},
@@ -143,6 +144,9 @@ func TestValidateErrors(t *testing.T) {
 		{"condition no name", rule("    when: [{values: [a]}]\n"), "name is required"},
 		{"absent with values", rule("    when: [{name: x, absent: true, values: [a]}]\n"), "absent cannot"},
 		{"allow with regex", "rules:\n  - {name: a, action: allow, when: [{name: x, regex: pay}]}\n", "allow rule's query condition"},
+		{"allow with negative types only", "rules:\n  - {name: a, action: allow, when: [{name: x, values: [a], types: ['!=', '!~']}]}\n", "needs = or =~ in types"},
+		{"header Host", rule("    when: [{source: header, name: host, values: [a]}]\n"), "not visible to header conditions"},
+		{"header Transfer-Encoding", rule("    when: [{source: header, name: Transfer-Encoding}]\n"), "not visible to header conditions"},
 		{"allow with bare name", "rules:\n  - {name: a, action: allow, when: [{name: x}]}\n", "allow rule's query condition"},
 		{"require empty", "rules:\n  - {name: a, action: require_matcher, reason: r}\n", "at least one"},
 		{"require no name", "rules:\n  - {name: a, action: require_matcher, reason: r, require: [{types: ['=']}]}\n", "require[0]: name is required"},
@@ -273,6 +277,10 @@ func TestAllowAbsentNeedsCompanion(t *testing.T) {
 	require.ErrorContains(t, c.Validate(), "absent needs", "a header condition is not a query narrowing")
 
 	c = parseCfg(t, "rules:\n  - {name: a, action: allow, when: [{name: team, absent: true}, {name: service, values: [payments]}]}\n")
+	require.NoError(t, c.Validate())
+
+	// an allow values condition with a positive type stays valid
+	c = parseCfg(t, "rules:\n  - {name: a, action: allow, when: [{name: x, values: [a], types: ['=', '!=']}]}\n")
 	require.NoError(t, c.Validate())
 
 	// block and require rules may use absent alone

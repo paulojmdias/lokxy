@@ -557,7 +557,11 @@ snapshot stays active. Checks:
 - Query conditions of `allow` rules use `values`, `absent` or `empty_selector`; `regex` or a
   bare `name` would also match broader selectors and skip every later rule. `absent` in an
   `allow` rule needs another query condition with `values`, since `absent` alone also fires
-  on `{}` and `{app=~".+"}`.
+  on `{}` and `{app=~".+"}`. A `values` condition in an `allow` rule whose `types` lists
+  only `!=`/`!~` is rejected: negative matchers never stay within `values`, so the rule could
+  never fire.
+- Header conditions on `Host` or `Transfer-Encoding` are rejected: Go's HTTP server moves
+  them out of the request headers, so the condition could never match.
 - A key is either omitted, and gets its documented default, or says something. `when`,
   `endpoints`, `require`, `values`, `value`, `regex` and `types` reject null, an empty list
   or an empty `regex`; every list rejects null entries, which YAML would otherwise drop.
@@ -682,7 +686,7 @@ Everything needed to roll out guardrails safely:
   re-serialized, which limits exposure to metric queries that contain byte literals and
   get a matcher injected.
 - **`empty_selector` is a heuristic.** It catches common catch-all patterns, not regex
-  equivalence in general: `=~"[\\s\\S]*"` is not detected. Operators can add `block`
+  equivalence in general: `=~"[\\s\\S]+"` is not detected. Operators can add `block`
   rules with `regex` conditions for such patterns.
 - **Parser version skew.** Lokxy's vendored parser can lag the backends. With
   `on_parse_error: allow`, queries using newer syntax are forwarded unevaluated.

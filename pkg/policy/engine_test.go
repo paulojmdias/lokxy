@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -445,7 +444,7 @@ func TestQueryTags(t *testing.T) {
 
 func TestEndpointScoping(t *testing.T) {
 	e := engine(t, "", emptySel)
-	for _, p := range DefaultEndpoints {
+	for _, p := range defaultEndpoints {
 		require.Equal(t, ResultReject, e.Evaluate(Request{Pattern: p, Queries: []string{`{}`}}).Result, p)
 	}
 	require.Equal(t, ResultPass, e.Evaluate(Request{Pattern: EndpointLabels, Queries: []string{`{}`}}).Result)
@@ -551,6 +550,8 @@ func TestEmptySelectorIgnoresEmptyAcceptingMatchers(t *testing.T) {
 		`{app="x", foo=""}`:       ResultPass,
 		`{app=~"x.+", foo=~".*"}`: ResultPass,
 		`{app!="x", foo=""}`:      ResultPass,
+		`{app=~"[\\s\\S]*"}`:      ResultReject, // accepts "", so it does not narrow
+		`{app=~"[\\s\\S]+"}`:      ResultPass,   // known limitation: not a listed catch-all
 	} {
 		require.Equal(t, want, e.Evaluate(qr(q)).Result, q)
 	}
@@ -667,14 +668,6 @@ func TestDefaultBlockForcesParsing(t *testing.T) {
 	d = engine(t, "default_action: block", "").Evaluate(Request{Pattern: EndpointLabels, Queries: []string{`{a=`}})
 	require.Equal(t, ResultPass, d.Result)
 	require.NoError(t, d.ParseErr)
-}
-
-func TestEngineSnapshotsDefaultEndpoints(t *testing.T) {
-	e := engine(t, "default_action: block", "")
-	saved := slices.Clone(DefaultEndpoints)
-	t.Cleanup(func() { copy(DefaultEndpoints, saved) })
-	DefaultEndpoints[1] = "/changed"
-	require.Equal(t, ResultReject, e.Evaluate(qr(`{a="b"}`)).Result, "query_range is still in the compiled default set")
 }
 
 func TestUnrouted(t *testing.T) {

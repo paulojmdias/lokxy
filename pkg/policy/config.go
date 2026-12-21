@@ -8,6 +8,7 @@ package policy
 import (
 	"errors"
 	"fmt"
+	"net/http"
 	"reflect"
 	"regexp"
 	"slices"
@@ -217,6 +218,11 @@ type Injection struct {
 	IfAbsent bool   `yaml:"if_absent"`
 }
 
+// invisibleHeaders are removed from Request.Header by net/http's server (Host
+// moves to Request.Host, Transfer-Encoding to Request.TransferEncoding), so a
+// condition on them could never match.
+var invisibleHeaders = []string{"Host", "Transfer-Encoding"}
+
 var (
 	matcherTypes = []string{"=", "!=", "=~", "!~"}
 	// DefaultRequireTypes are the matcher types that satisfy a requirement.
@@ -244,7 +250,7 @@ func (c *Config) applyDefaults() {
 			r.Enforcement = EnforcementWarn
 		}
 		if len(r.Endpoints) == 0 {
-			r.Endpoints = slices.Clone(DefaultEndpoints)
+			r.Endpoints = slices.Clone(defaultEndpoints)
 		}
 		for j := range r.When {
 			if r.When[j].Source == "" {
@@ -306,7 +312,7 @@ func (r *Rule) validate() error {
 		return fmt.Errorf("reason is required for action %s", r.Action)
 	}
 	for _, e := range r.Endpoints {
-		if !slices.Contains(KnownEndpoints, e) {
+		if !slices.Contains(knownEndpoints, e) {
 			return fmt.Errorf("unknown endpoint %q", e)
 		}
 	}
@@ -318,6 +324,11 @@ func (r *Rule) validate() error {
 			return fmt.Errorf("when[%d]: an allow rule's query condition must use values, absent or empty_selector; "+
 				"regex or a bare name also matches broader selectors such as {%s=~\".+\"} or {%s!=\"x\"}",
 				j, r.When[j].Name, r.When[j].Name)
+		}
+		if c := r.When[j]; r.Action == ActionAllow && c.Source == SourceQuery && len(c.Values) > 0 &&
+			len(c.Types) > 0 && !slices.Contains(c.Types, "=") && !slices.Contains(c.Types, "=~") {
+			return fmt.Errorf("when[%d]: an allow rule's values condition needs = or =~ in types: "+
+				"negative matchers never stay within values, so the rule could never fire", j)
 		}
 	}
 	if r.Action == ActionAllow && hasAbsent(r.When) && !hasQueryValues(r.When) {
@@ -352,11 +363,16 @@ func (c *Condition) validate() error {
 	default:
 		return fmt.Errorf("invalid source %q (want query, header or query_tag)", c.Source)
 	}
+	if c.Source == SourceHeader && slices.Contains(invisibleHeaders, http.CanonicalHeaderKey(c.Name)) {
+		return fmt.Errorf("header %s is not visible to header conditions: Go's HTTP server moves it out of the request headers", c.Name)
+	}
 	if len(c.Values) > 0 && c.Regex != "" {
 		return errors.New("values and regex are mutually exclusive")
 	}
 	if c.Regex != "" {
-		if _, err := regexp.Compile("^(?:" + c.Regex + ")$"); err != nil {
+		// Compile the pattern alone first: wrapping could balance a stray paren,
+		// e.g. foo)|(bar would become ^(?:foo)|(bar)$ and match partially.
+		if _, err := regexp.Compile(c.Regex); err != nil {
 			return fmt.Errorf("invalid regex: %w", err)
 		}
 	}
