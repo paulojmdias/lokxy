@@ -1,12 +1,8 @@
 name: Telemetry Schema Live Check
 
+# Called by ci.yml, so its required check covers this one.
 on:
-  pull_request:
-    branches:
-      - main
-  push:
-    branches:
-      - main
+  workflow_call:
 
 permissions:
   contents: read
@@ -14,16 +10,12 @@ permissions:
 jobs:
   telemetry-check:
     name: Weaver Live Check
-    if: github.event_name == 'pull_request' || !github.event.repository.fork
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Go
-        uses: actions/setup-go@v7
-        with:
-          go-version-file: "go.mod"
-          cache: false
+        uses: ./.github/actions/setup-go
 
       - name: Setup Weaver
         uses: open-telemetry/weaver/.github/actions/setup-weaver@b53b64a67a6e6f452046471ccfc117d8f6db416b # v0.29.0
@@ -93,7 +85,7 @@ jobs:
 
       - name: Upload weaver report
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: weaver-live-check-report
           path: weaver-report/

@@ -1,6 +1,6 @@
-FROM golang:1.27 AS builder
+# Runs on the builder's platform and cross-compiles: emulating arm64 takes ten times longer.
+FROM --platform=$BUILDPLATFORM golang:1.27 AS builder
 
-ARG BUILDPLATFORM
 ARG TARGETARCH
 ARG TARGETOS
 ENV GOARCH=${TARGETARCH} GOOS=${TARGETOS}
