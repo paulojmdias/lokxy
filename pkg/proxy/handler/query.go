@@ -276,6 +276,7 @@ func HandleLokiQueries(_ context.Context, w http.ResponseWriter, results <-chan 
 		finalResponse["data"].(map[string]any)["encodingFlags"] = encodingFlags
 	}
 
+	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(finalResponse); err != nil {
 		level.Error(logger).Log("msg", "Failed to encode final response", "err", err)
 	}

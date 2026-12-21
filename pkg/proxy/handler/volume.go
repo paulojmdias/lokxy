@@ -163,6 +163,7 @@ func HandleLokiVolume(ctx context.Context, w http.ResponseWriter, results <-chan
 		},
 	}
 
+	w.Header().Set("Content-Type", "application/json")
 	_, encSpan := traces.CreateSpan(ctx, "volume.encode_response")
 	if err := json.NewEncoder(w).Encode(finalResponse); err != nil {
 		encSpan.RecordError(err)
@@ -271,6 +272,7 @@ func HandleLokiVolumeRange(ctx context.Context, w http.ResponseWriter, results <
 		},
 	}
 
+	w.Header().Set("Content-Type", "application/json")
 	_, encSpan := traces.CreateSpan(ctx, "volume_range.encode_response")
 	if err := json.NewEncoder(w).Encode(finalResponse); err != nil {
 		encSpan.RecordError(err)
