@@ -147,6 +147,16 @@ func TestValidateErrors(t *testing.T) {
 		{"condition padded name", rule("    when: [{name: ' service', values: [a]}]\n"), "surrounding whitespace"},
 		{"header padded name", rule("    when: [{source: header, name: 'X-User ', values: [a]}]\n"), "surrounding whitespace"},
 		{"tag blank name", rule("    when: [{source: query_tag, name: ' '}]\n"), "name is required"},
+		{"label name with a space", rule("    when: [{name: 'service name', values: [a]}]\n"), "can never appear in a LogQL selector"},
+		{"label name starting with a digit", rule("    when: [{name: 1app, absent: true}]\n"), "can never appear in a LogQL selector"},
+		{"label name with a dash", rule("    when: [{name: my-app}]\n"), "can never appear in a LogQL selector"},
+		{"header name with a space", rule("    when: [{source: header, name: 'X-Forwarded User'}]\n"), "not a valid HTTP header name"},
+		{"header name with non-ASCII", rule("    when: [{source: header, name: 'X-Größe'}]\n"), "not a valid HTTP header name"},
+		{"tag name with =", rule("    when: [{source: query_tag, name: 'a=b'}]\n"), "cannot contain"},
+		{"tag value with comma", rule("    when: [{source: query_tag, name: src, values: ['a,b']}]\n"), "cannot contain"},
+		{"header value padded", rule("    when: [{source: header, name: X-User, values: [' alice']}]\n"), "surrounding whitespace"},
+		{"tag value padded", rule("    when: [{source: query_tag, name: src, values: ['x ']}]\n"), "surrounding whitespace"},
+		{"requirement label name invalid", "rules:\n  - {name: a, action: require_matcher, reason: r, require: [{name: k8s-ns}]}\n", "require[0]: label name \"k8s-ns\""},
 		{"requirement blank name", "rules:\n  - {name: a, action: require_matcher, reason: r, require: [{name: ' '}]}\n", "require[0]: name is required"},
 		{"requirement padded name", "rules:\n  - {name: a, action: require_matcher, reason: r, require: [{name: 'namespace '}]}\n", "require[0]: name \"namespace \" has surrounding whitespace"},
 		{"absent with values", rule("    when: [{name: x, absent: true, values: [a]}]\n"), "absent cannot"},
@@ -352,6 +362,22 @@ func TestAllowAbsentNeedsCompanion(t *testing.T) {
 
 	// block and require rules may use absent alone
 	c = parseCfg(t, "rules:\n  - {name: a, action: block, reason: r, when: [{name: team, absent: true}]}\n")
+	require.NoError(t, c.Validate())
+}
+
+func TestValidNamesAccepted(t *testing.T) {
+	c := parseCfg(t, `rules:
+  - name: a
+    action: block
+    reason: r
+    when:
+      - {name: _private, values: ["x"]}
+      - {name: größe, absent: true}
+      - {name: app2, values: ["  padded label values are fine "]}
+      - {source: header, name: "X-Forwarded-User", values: ["alice"]}
+      - {source: header, name: "x!#$%&'*+-.^_|~0", values: [""]}
+      - {source: query_tag, name: Source, values: ["grafana-lokiexplore-app"]}
+`)
 	require.NoError(t, c.Validate())
 }
 

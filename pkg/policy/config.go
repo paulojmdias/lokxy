@@ -15,6 +15,7 @@ import (
 	"regexp/syntax"
 	"slices"
 	"strings"
+	"unicode"
 )
 
 // Rule actions.
@@ -360,6 +361,9 @@ func (r *Rule) validate() error {
 			if err := checkName(q.Name); err != nil {
 				return fmt.Errorf("require[%d]: %w", j, err)
 			}
+			if !isLabelName(q.Name) {
+				return fmt.Errorf("require[%d]: label name %q can never appear in a LogQL selector", j, q.Name)
+			}
 			if err := checkTypes(q.Types); err != nil {
 				return fmt.Errorf("require[%d]: %w", j, err)
 			}
@@ -381,6 +385,9 @@ func (c *Condition) validate() error {
 	}
 	if c.Source == SourceHeader && slices.Contains(invisibleHeaders, http.CanonicalHeaderKey(c.Name)) {
 		return fmt.Errorf("header %s is not visible to header conditions: Go's HTTP server moves it out of the request headers", c.Name)
+	}
+	if err := c.checkCanMatch(); err != nil {
+		return err
 	}
 	if len(c.Values) > 0 && c.Regex != "" {
 		return errors.New("values and regex are mutually exclusive")
@@ -440,6 +447,66 @@ func checkName(name string) error {
 		return fmt.Errorf("name %q has surrounding whitespace", name)
 	}
 	return nil
+}
+
+// checkCanMatch rejects names and values that no request can ever carry, which
+// would silently disable the rule: a label name that is not a LogQL identifier,
+// a header name outside the HTTP token grammar, a tag key or value with "," or
+// "=" (the X-Query-Tags separators), and header or tag values with surrounding
+// whitespace (both are trimmed on the way in).
+func (c *Condition) checkCanMatch() error {
+	if c.EmptySelector || c.Name == "" || strings.TrimSpace(c.Name) != c.Name {
+		return nil // blank or padded names get checkName's clearer error
+	}
+	switch c.Source {
+	case SourceQuery:
+		if !isLabelName(c.Name) {
+			return fmt.Errorf("label name %q can never appear in a LogQL selector", c.Name)
+		}
+	case SourceHeader:
+		if !isHeaderName(c.Name) {
+			return fmt.Errorf("header name %q is not a valid HTTP header name", c.Name)
+		}
+	case SourceQueryTag:
+		if strings.ContainsAny(c.Name, ",=") {
+			return fmt.Errorf("query_tag name %q cannot contain \",\" or \"=\"", c.Name)
+		}
+	}
+	if c.Source == SourceQuery {
+		return nil
+	}
+	for _, v := range c.Values {
+		if strings.TrimSpace(v) != v {
+			return fmt.Errorf("value %q has surrounding whitespace, which is trimmed from %s values", v, c.Source)
+		}
+		if c.Source == SourceQueryTag && strings.ContainsAny(v, ",") {
+			return fmt.Errorf("query_tag value %q cannot contain \",\"", v)
+		}
+	}
+	return nil
+}
+
+// isLabelName reports whether name is an identifier as LogQL selectors (Go's
+// text/scanner) read it: a letter or "_", then letters, digits or "_".
+func isLabelName(name string) bool {
+	for i, r := range name {
+		if r != '_' && !unicode.IsLetter(r) && (i == 0 || !unicode.IsDigit(r)) {
+			return false
+		}
+	}
+	return name != ""
+}
+
+// isHeaderName reports whether name is an RFC 9110 token, as
+// golang.org/x/net/http/httpguts.ValidHeaderFieldName checks.
+func isHeaderName(name string) bool {
+	for _, r := range name {
+		alnum := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9'
+		if !alnum && !strings.ContainsRune("!#$%&'*+-.^_`|~", r) {
+			return false
+		}
+	}
+	return name != ""
 }
 
 // compileAnchored compiles expr as a full match. The pattern must compile both

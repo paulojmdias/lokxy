@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/prometheus/prometheus/model/labels"
 	"github.com/stretchr/testify/require"
@@ -64,6 +65,53 @@ func TestParseGroups(t *testing.T) {
 		require.NoError(t, err, tc.q)
 		require.Len(t, g, tc.want, tc.q)
 	}
+}
+
+func TestLexCost(t *testing.T) {
+	long := strings.Repeat("a", 20000) // (20 KB)^2 alone exceeds maxLexCost
+	tests := []struct {
+		name string
+		q    string
+		over bool
+	}{
+		{"function-named label before a long tail", `{rate="x"} |= "` + long + `"`, true},
+		{"uppercase is matched too", `{RATE="x"} |= "` + long + `"`, true},
+		{"non-function label", `{app="x"} |= "` + long + `"`, false},
+		{"real calls", `sum by (level) (rate({app="x"} |= "` + long + `" [5m]))`, false},
+		{"call after spaces", `count_over_time  ({app="x"} |= "` + long + `" [5m])`, false},
+		{"without clause", `sum without (pod) (rate({app="x"}[5m])) or vector(0) # ` + long, false},
+		{"name only inside a string", `{app="x"} |= "rate rate rate ` + long + `"`, false},
+		{"name inside a raw string", "{app=\"x\"} |= `rate " + long + "`", false},
+		{"name inside a char literal", `{app="x"} |= 'rate' |= "` + long + `"`, false},
+		{"escaped quote stays in the string", `{app="x"} |= "a\" rate \"" |= "` + long + `"`, false},
+		{"name in a hash comment", "{app=\"x\"} # rate\n |= \"" + long + `"`, false},
+		{"name in a line comment", "{app=\"x\"} // rate\n |= \"" + long + `"`, false},
+		{"name in a block comment", `{app="x"} /* rate */ |= "` + long + `"`, false},
+		{"unterminated string is scanned as code", `{app="x"} |= "rate` + "\n" + long, true},
+		{"unterminated raw string is scanned as code", "{app=\"x\"} |= `rate " + long, true},
+		{"unterminated block comment is scanned as code", `{app="x"} /* rate ` + long, true},
+		{"line comment at end", `{rate="x"} |= "` + long + `" // done`, true},
+		{"unicode identifiers", `{größe="x", ip="1"} |= "` + long + `"`, true},
+		{"digits split identifiers", `{app="x"} |= "y" [5m]` + long, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.over, lexCost(tc.q) > maxLexCost, "cost %d", lexCost(tc.q))
+		})
+	}
+}
+
+func TestQuadraticQueryRejectedFast(t *testing.T) {
+	// 2000 labels named rate take Loki's parser about 90 s; the guard answers at once
+	q := "{" + strings.TrimSuffix(strings.Repeat(`rate="x",`, 2000), ",") + "}"
+	start := time.Now()
+	_, err := parseGroups(q)
+	require.ErrorContains(t, err, "too costly to parse")
+	require.Less(t, time.Since(start), time.Second)
+
+	// a long ordinary query still parses
+	_, err = parseGroups(`sum by (level) (rate({app="x"} |= "` + strings.Repeat("a", 100000) + `" [5m]))`)
+	require.NoError(t, err)
 }
 
 func TestExtractQueries(t *testing.T) {

@@ -8,7 +8,9 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
-	"slices"
+	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/grafana/loki/v3/pkg/logql/syntax"
 	"github.com/prometheus/prometheus/model/labels"
@@ -74,6 +76,11 @@ func isCatchAll(m *labels.Matcher) bool {
 // and returns its selector groups. syntax.MatcherGroups drops empty `{}`
 // selectors, so those are added back by walking the AST.
 func parseGroups(query string) ([]group, error) {
+	if c := lexCost(query); c > maxLexCost {
+		return nil, fmt.Errorf("query too costly to parse safely: identifiers named like LogQL functions "+
+			"(rate, count, bytes, ...) and not called make Loki's lexer quadratic (estimated %d > %d); "+
+			"rename the label or shorten the query", c, maxLexCost)
+	}
 	expr, err := syntax.ParseExprWithoutValidation(query)
 	if err != nil {
 		return nil, err
@@ -154,9 +161,11 @@ func ExtractQueries(r *http.Request, pattern string) ([]string, error) {
 		return nil, nil
 	}
 	var out []string
+	seen := map[string]bool{}
 	for _, k := range []string{"match[]", "match"} { // Loki accepts both and deduplicates them
 		for _, q := range vals[k] {
-			if !slices.Contains(out, q) {
+			if !seen[q] {
+				seen[q] = true
 				out = append(out, q)
 			}
 		}
@@ -165,4 +174,101 @@ func ExtractQueries(r *http.Request, pattern string) ([]string, error) {
 		out = []string{"{}"} // Loki reads a series call with no match as {}
 	}
 	return out, nil
+}
+
+// maxLexCost bounds the work Loki's lexer may do on one query: about 30 ms on a
+// laptop. Ordinary queries, even 100 KB long, cost close to nothing.
+const maxLexCost = 100_000_000
+
+// functionNames is Loki's lexer table of identifiers that may start a function
+// call (functionTokens in pkg/logql/syntax/lex.go).
+// shortcut: copied from Loki v3.7.9; a function added in a newer Loki is not counted until listed here.
+var functionNames = map[string]bool{
+	syntax.OpRangeTypeRate: true, syntax.OpRangeTypeRateCounter: true, syntax.OpRangeTypeCount: true,
+	syntax.OpRangeTypeBytesRate: true, syntax.OpRangeTypeBytes: true, syntax.OpRangeTypeAvg: true,
+	syntax.OpRangeTypeSum: true, syntax.OpRangeTypeMin: true, syntax.OpRangeTypeMax: true,
+	syntax.OpRangeTypeStdvar: true, syntax.OpRangeTypeStddev: true, syntax.OpRangeTypeQuantile: true,
+	syntax.OpRangeTypeFirst: true, syntax.OpRangeTypeLast: true, syntax.OpRangeTypeAbsent: true,
+	syntax.OpTypeVector: true, syntax.OpTypeSum: true, syntax.OpTypeAvg: true, syntax.OpTypeMax: true,
+	syntax.OpTypeMin: true, syntax.OpTypeCount: true, syntax.OpTypeStddev: true, syntax.OpTypeStdvar: true,
+	syntax.OpTypeBottomK: true, syntax.OpTypeTopK: true, syntax.OpTypeSort: true, syntax.OpTypeSortDesc: true,
+	syntax.OpLabelReplace: true, syntax.OpTypeApproxTopK: true, syntax.OpConvBytes: true,
+	syntax.OpConvDuration: true, syntax.OpConvDurationSeconds: true, syntax.OpFilterIP: true,
+}
+
+// lexCost estimates the work Loki's lexer does on q. For an identifier spelled
+// like a function and not followed by "(", "by" or "without", Loki's isFunction
+// reads to the end of the query and lowercases a growing buffer on every rune:
+// about (bytes left)^2, so many such labels make parsing cubic. Strings, char
+// literals and comments are skipped the way Go's text/scanner (which Loki uses
+// with default settings) skips them; anything unterminated is scanned as code,
+// so the estimate can only err high.
+func lexCost(q string) int {
+	cost := 0
+	for i := 0; i < len(q); {
+		switch c := q[i]; {
+		case c == '"' || c == '\'' || c == '`':
+			i = skipQuoted(q, i)
+		case c == '#' || strings.HasPrefix(q[i:], "//"):
+			i = skipPast(q, i, "\n")
+		case strings.HasPrefix(q[i:], "/*"):
+			i = skipPast(q, i+2, "*/")
+		default:
+			r, size := utf8.DecodeRuneInString(q[i:])
+			if r != '_' && !unicode.IsLetter(r) {
+				i += size
+				continue
+			}
+			j := i + size
+			for j < len(q) {
+				r, size := utf8.DecodeRuneInString(q[j:])
+				if r != '_' && !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+					break
+				}
+				j += size
+			}
+			if functionNames[strings.ToLower(q[i:j])] && !callFollows(q[j:]) {
+				left := len(q) - j
+				if cost += left * left; cost > maxLexCost {
+					return cost
+				}
+			}
+			i = j
+		}
+	}
+	return cost
+}
+
+// callFollows mirrors isFunction's quick exits: after spaces, "(" or a "by" or
+// "without" prefix ends its scan at once.
+func callFollows(rest string) bool {
+	rest = strings.ToLower(strings.TrimLeftFunc(rest, unicode.IsSpace))
+	return strings.HasPrefix(rest, "(") || strings.HasPrefix(rest, "by") || strings.HasPrefix(rest, "without")
+}
+
+// skipQuoted returns the index after the quoted literal starting at i. Escapes
+// apply except in backquoted raw strings. An unterminated literal (or a
+// newline inside a non-raw one, where text/scanner stops) skips only the quote.
+func skipQuoted(q string, i int) int {
+	quote := q[i]
+	for k := i + 1; k < len(q); k++ {
+		switch {
+		case q[k] == quote:
+			return k + 1
+		case quote != '`' && q[k] == '\\':
+			k++
+		case quote != '`' && q[k] == '\n':
+			return i + 1
+		}
+	}
+	return i + 1
+}
+
+// skipPast returns the index after the first end at or after i, or i+1 when
+// there is none (scan the rest as code, erring high).
+func skipPast(q string, i int, end string) int {
+	if k := strings.Index(q[i:], end); k >= 0 {
+		return i + k + len(end)
+	}
+	return i + 1
 }

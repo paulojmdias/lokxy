@@ -287,7 +287,9 @@ rules:
 	}
 
 	// default_action only covers the default endpoint set so metadata endpoints (Drilldown) keep working.
-	if parseErr == nil && !accepted && e.cfg.DefaultAction == ModeBlock && slices.Contains(defaultEndpoints, req.Pattern) {
+	// A query that parsed to no selector (vector(1)) reads no logs, so there is nothing to deny.
+	readsNoLogs := len(queries) > 0 && len(groups) == 0
+	if parseErr == nil && !accepted && !readsNoLogs && e.cfg.DefaultAction == ModeBlock && slices.Contains(defaultEndpoints, req.Pattern) {
 		d.Violations = append(d.Violations, Violation{Enforcement: EnforcementEnforce, Reason: e.cfg.DefaultReason})
 	}
 

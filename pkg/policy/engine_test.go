@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -749,6 +750,24 @@ func TestSeriesMatchDeduplicated(t *testing.T) {
 	qs, err := ExtractQueries(r, EndpointSeries)
 	require.NoError(t, err)
 	require.Equal(t, []string{`{a="b"}`, ""}, qs)
+}
+
+func TestDefaultBlockSkipsQueriesWithoutSelectors(t *testing.T) {
+	e := engine(t, "default_action: block", "")
+	require.Equal(t, ResultPass, e.Evaluate(qr(`vector(1)`)).Result, "reads no logs")
+	require.Equal(t, ResultPass, e.Evaluate(qr(`vector(1)+vector(1)`)).Result)
+	require.Equal(t, ResultReject, e.Evaluate(qr(`vector(1) or rate({a="b"}[5m])`)).Result)
+	require.Equal(t, ResultReject, e.Evaluate(qr(`{a="b"}`)).Result)
+	// no query at all is not "reads no logs": the default still applies
+	require.Equal(t, ResultReject, e.Evaluate(Request{Pattern: EndpointQueryRange}).Result)
+}
+
+func TestTooCostlyQueryFollowsOnParseError(t *testing.T) {
+	q := qr(`{rate="x"} |= "` + strings.Repeat("a", 20000) + `"`)
+	d := engine(t, "on_parse_error: block", emptySel).Evaluate(q)
+	require.Equal(t, ResultReject, d.Result)
+	require.Contains(t, d.Message(), "too costly to parse")
+	require.Equal(t, ResultParseError, engine(t, "", emptySel).Evaluate(q).Result)
 }
 
 func TestUnrouted(t *testing.T) {
