@@ -86,9 +86,12 @@ func TestExtractQueries(t *testing.T) {
 		{"series match[]", func() *http.Request {
 			return httptest.NewRequest(http.MethodGet, "/x?match[]="+url.QueryEscape(`{a="b"}`)+"&match[]="+url.QueryEscape(`{c=~".+"}`), nil)
 		}, EndpointSeries, []string{`{a="b"}`, `{c=~".+"}`}},
-		{"series ignores query", func() *http.Request {
+		{"series ignores query, no match is {}", func() *http.Request {
 			return httptest.NewRequest(http.MethodGet, "/x?query=%7Ba%3D%22b%22%7D", nil)
-		}, EndpointSeries, nil},
+		}, EndpointSeries, []string{"{}"}},
+		{"series match without brackets", func() *http.Request {
+			return httptest.NewRequest(http.MethodGet, "/x?match="+url.QueryEscape(`{a="b"}`)+"&match[]="+url.QueryEscape(`{c="d"}`), nil)
+		}, EndpointSeries, []string{`{c="d"}`, `{a="b"}`}},
 		{"post form", func() *http.Request {
 			r := httptest.NewRequest(http.MethodPost, "/x", strings.NewReader(form))
 			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")

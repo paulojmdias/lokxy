@@ -187,7 +187,8 @@ for each rule in declaration order:
                        record one violation listing every missing label
     inject_matcher  -> record injection (applied after evaluation)
 
-if no rule matched at all and default_action == block:
+if no rule matched at all, the endpoint is in the default endpoint set,
+and default_action == block:
   record violation(default_reason, enforce)
 
 if any violation has enforcement == enforce:
@@ -334,7 +335,7 @@ defaults to the endpoints that return log content or run arbitrary queries:
 | `/loki/api/v1/query` | `query` | yes |
 | `/loki/api/v1/query_range` | `query` | yes |
 | `/loki/api/v1/tail` | `query` | yes |
-| `/loki/api/v1/series` | `match[]` (repeatable) | yes |
+| `/loki/api/v1/series` | `match[]` or `match` (repeatable) | yes |
 | `/loki/api/v1/index/stats` | `query` | yes |
 | `/loki/api/v1/index/volume` | `query` | no |
 | `/loki/api/v1/index/volume_range` | `query` | no |
@@ -354,7 +355,8 @@ counts will not match the logs it then shows. Inject rules should usually list t
 metadata endpoints too.
 
 When an endpoint's query parameter is missing (for example `/labels` without `query`),
-query conditions do not match. Header and query-tag conditions still do.
+query conditions do not match. The exception is `/series`: Loki reads a call with no
+`match` as `{}`, so Lokxy evaluates it as `{}` and `empty_selector` fires. Header and query-tag conditions still do.
 
 `endpoints` only accepts the route patterns above; unknown values fail validation.
 
@@ -372,9 +374,11 @@ model, such as `/prometheus/api/v1/*` or future Loki APIs. The top-level
 
 A query that Lokxy cannot parse is handled by `on_parse_error`:
 
-- `allow` (default): forward without evaluation, log a warning, count it in metrics.
-  Lokxy's vendored parser can be older than the backends' Loki, and a guardrail must not
-  break valid queries that use new syntax.
+- `allow` (default): forward, log a warning, count it in metrics. Lokxy's vendored parser
+  can be older than the backends' Loki, and a guardrail must not break valid queries that
+  use new syntax. The query is not evaluated: query conditions never match and
+  `default_action` is not applied. Rules with only `header` or `query_tag` conditions
+  still run, so an enforced header `block` still rejects a query that fails to parse.
 - `block`: reject with HTTP 400 and the parser's error.
 
 Queries over Loki's 128 KB parser limit fail to parse in Lokxy and would also be rejected
@@ -399,7 +403,8 @@ Policies live in the existing `config.yaml` under `query_policies`:
 ```yaml
 query_policies:
   enabled: true
-  default_action: allow      # allow | block: applies when no rule matched
+  default_action: allow      # allow | block: applies when no rule matched, and only on the
+                             # default endpoint set (metadata endpoints are never default-blocked)
   default_reason: ""         # message when default_action is block;
                              # defaults to "Query rejected by default policy"
   on_parse_error: allow      # allow | block

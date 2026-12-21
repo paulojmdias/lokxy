@@ -100,7 +100,8 @@ func isFormBody(r *http.Request) bool {
 
 // ExtractQueries returns the LogQL strings carried by r for the route
 // pattern: every match[] value for /series, otherwise query. GET reads the
-// URL; POST also reads an application/x-www-form-urlencoded body, which is
+// URL; for /series both match[] and match are read, and no match means `{}`,
+// as in Loki. POST also reads an application/x-www-form-urlencoded body, which is
 // restored on r.Body (other bodies are left untouched). An absent
 // parameter yields no queries.
 func ExtractQueries(r *http.Request, pattern string) ([]string, error) {
@@ -121,15 +122,20 @@ func ExtractQueries(r *http.Request, pattern string) ([]string, error) {
 		}
 	}
 
-	key := "query"
+	keys := []string{"query"}
 	if pattern == EndpointSeries {
-		key = "match[]"
+		keys = []string{"match[]", "match"} // Loki accepts both
 	}
 	var out []string
-	for _, q := range vals[key] {
-		if q != "" {
-			out = append(out, q)
+	for _, k := range keys {
+		for _, q := range vals[k] {
+			if q != "" {
+				out = append(out, q)
+			}
 		}
+	}
+	if pattern == EndpointSeries && len(out) == 0 {
+		out = []string{"{}"} // Loki reads a series call with no match as {}
 	}
 	return out, nil
 }

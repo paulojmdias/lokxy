@@ -192,6 +192,19 @@ func TestSeriesPooling(t *testing.T) {
 	require.Equal(t, ResultPass, d.Result)
 }
 
+func TestSeriesWithoutMatchIsEmptySelector(t *testing.T) {
+	e := engine(t, "", emptySel)
+	r := httptest.NewRequest(http.MethodGet, "/loki/api/v1/series", nil)
+	qs, err := ExtractQueries(r, EndpointSeries)
+	require.NoError(t, err)
+	require.Equal(t, ResultReject, e.Evaluate(Request{Pattern: EndpointSeries, Queries: qs}).Result)
+
+	r = httptest.NewRequest(http.MethodGet, "/loki/api/v1/series?match=%7B%7D", nil)
+	qs, err = ExtractQueries(r, EndpointSeries)
+	require.NoError(t, err)
+	require.Equal(t, ResultReject, e.Evaluate(Request{Pattern: EndpointSeries, Queries: qs}).Result)
+}
+
 func TestEmptySelector(t *testing.T) {
 	e := engine(t, "", emptySel)
 	tests := []struct {
