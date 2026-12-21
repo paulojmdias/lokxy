@@ -4,11 +4,22 @@ on:
   push:
     branches:
       - main
+    paths: &go-paths
+      - "**.go"
+      - go.mod
+      - go.sum
+      - Makefile
+      - .github/workflows/benchmarks.yml
   pull_request:
+    paths: *go-paths
   workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: benchmarks-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
 
 jobs:
   benchmarks:
@@ -16,26 +27,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Go
-        uses: actions/setup-go@v7
-        with:
-          go-version-file: "go.mod"
-          cache: true
-
-      - name: Cache Go modules
-        uses: actions/cache@v6
-        with:
-          path: |
-            ~/go/bin
-            ~/go/pkg/mod
-          key: go-bench-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/go.sum') }}
-          restore-keys: |
-            go-bench-${{ runner.os }}-${{ runner.arch }}-
+        uses: ./.github/actions/setup-go
 
       - name: Run benchmarks
-        uses: CodSpeedHQ/action@v5.8.1
+        uses: CodSpeedHQ/action@01e9a8a1ba73bc29137fe35fcee980e6c565fe16 # v5.8.3
         with:
           mode: walltime
           run: make benchmark
