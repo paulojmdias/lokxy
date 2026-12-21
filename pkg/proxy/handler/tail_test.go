@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"net/http"
 	"net/http/httptest"
@@ -380,17 +381,20 @@ func TestMain(m *testing.M) {
 }
 
 // startTail runs the tail handler in front of one backend and connects a
-// client to it. The returned channel is closed when the handler returns.
-func startTail(t *testing.T, backend http.HandlerFunc) (*websocket.Conn, <-chan struct{}) {
+// client to it. The returned channel is closed when the handler returns, after
+// which the logs can be read.
+func startTail(t *testing.T, backend http.HandlerFunc) (*websocket.Conn, <-chan struct{}, *bytes.Buffer) {
 	t.Helper()
 	upstream := httptest.NewServer(backend)
 	t.Cleanup(upstream.Close)
 
+	logs := &bytes.Buffer{}
+	logger := log.NewLogfmtLogger(log.NewSyncWriter(logs))
 	done := make(chan struct{})
 	config := &cfg.Config{ServerGroups: []cfg.ServerGroup{{Name: "disconnect-backend", URL: upstream.URL}}}
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer close(done)
-		HandleTailWebSocket(r.Context(), w, r, config, log.NewNopLogger())
+		HandleTailWebSocket(r.Context(), w, r, config, logger)
 	}))
 	t.Cleanup(proxy.Close)
 
@@ -398,7 +402,7 @@ func startTail(t *testing.T, backend http.HandlerFunc) (*websocket.Conn, <-chan 
 	require.NoError(t, err)
 	resp.Body.Close()
 	t.Cleanup(func() { client.Close() })
-	return client, done
+	return client, done, logs
 }
 
 func waitClosed(t *testing.T, ch <-chan struct{}, msg string) {
@@ -413,7 +417,7 @@ func waitClosed(t *testing.T, ch <-chan struct{}, msg string) {
 func TestHandleTailWebSocket_ClientDisconnect(t *testing.T) {
 	t.Run("while the backend is connecting", func(t *testing.T) {
 		connecting, aborted := make(chan struct{}), make(chan struct{})
-		client, done := startTail(t, func(_ http.ResponseWriter, r *http.Request) {
+		client, done, logs := startTail(t, func(_ http.ResponseWriter, r *http.Request) {
 			close(connecting)
 			<-r.Context().Done() // never answers the handshake
 			close(aborted)
@@ -422,11 +426,12 @@ func TestHandleTailWebSocket_ClientDisconnect(t *testing.T) {
 		require.NoError(t, client.Close())
 		waitClosed(t, aborted, "connection attempt was not aborted")
 		waitClosed(t, done, "handler did not return")
+		require.NotContains(t, logs.String(), "level=error")
 	})
 
 	t.Run("while the backend is idle", func(t *testing.T) {
 		closeErr := make(chan error, 1)
-		client, done := startTail(t, func(w http.ResponseWriter, r *http.Request) {
+		client, done, logs := startTail(t, func(w http.ResponseWriter, r *http.Request) {
 			conn, err := upgrader.Upgrade(w, r, nil)
 			if err != nil {
 				return
@@ -440,27 +445,31 @@ func TestHandleTailWebSocket_ClientDisconnect(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, client.Close())
 		waitClosed(t, done, "handler did not return")
+		require.NotContains(t, logs.String(), "level=error")
 		require.True(t, websocket.IsCloseError(<-closeErr, websocket.CloseNormalClosure), "backend did not get a normal close")
 	})
 
 	t.Run("while lines are flowing", func(t *testing.T) {
 		closed := make(chan struct{})
-		client, done := startTail(t, func(w http.ResponseWriter, r *http.Request) {
+		client, done, logs := startTail(t, func(w http.ResponseWriter, r *http.Request) {
 			defer close(closed)
 			conn, err := upgrader.Upgrade(w, r, nil)
 			if err != nil {
 				return
 			}
 			defer conn.Close()
-			for conn.WriteJSON(map[string]any{"streams": []any{}}) == nil {
-				time.Sleep(time.Millisecond)
+			for { // without pause, so the client leaves during a write
+				if conn.WriteJSON(map[string]any{"streams": []any{}}) != nil {
+					return
+				}
 			}
 		})
 		_, _, err := client.ReadMessage()
 		require.NoError(t, err)
-		require.NoError(t, client.Close())
+		require.NoError(t, client.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, "")))
 		waitClosed(t, closed, "backend connection was not closed")
 		waitClosed(t, done, "handler did not return")
+		require.NotContains(t, logs.String(), "level=error")
 	})
 
 	var rm metricdata.ResourceMetrics
@@ -485,7 +494,7 @@ func TestHandleTailWebSocket_StalledClient(t *testing.T) {
 	t.Cleanup(func() { clientWriteTimeout = timeout })
 
 	// The client never reads, so the buffers between it and lokxy fill up.
-	_, done := startTail(t, func(w http.ResponseWriter, r *http.Request) {
+	_, done, logs := startTail(t, func(w http.ResponseWriter, r *http.Request) {
 		conn, err := upgrader.Upgrade(w, r, nil)
 		if err != nil {
 			return
@@ -499,4 +508,5 @@ func TestHandleTailWebSocket_StalledClient(t *testing.T) {
 		}
 	})
 	waitClosed(t, done, "handler did not return")
+	require.Contains(t, logs.String(), "Error writing to client WebSocket")
 }

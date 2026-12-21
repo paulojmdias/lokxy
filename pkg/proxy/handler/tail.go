@@ -301,8 +301,8 @@ func HandleTailWebSocket(ctx context.Context, w http.ResponseWriter, r *http.Req
 		for response := range mergedResponses {
 			_ = clientConn.SetWriteDeadline(time.Now().Add(clientWriteTimeout))
 			if err := clientConn.WriteJSON(response); err != nil {
-				// A client that left is not an error. ErrCloseSent means it closed the tail just now.
-				if ctx.Err() == nil && !errors.Is(err, websocket.ErrCloseSent) {
+				// Any other error means the client left, which is normal.
+				if errors.Is(err, os.ErrDeadlineExceeded) {
 					forwardSpan.RecordError(err)
 					forwardSpan.SetStatus(codes.Error, "Error writing to client WebSocket")
 					level.Error(logger).Log("msg", "Error writing to client WebSocket", "err", err)
