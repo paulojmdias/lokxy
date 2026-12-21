@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -1064,4 +1065,40 @@ func TestMetricPathLabel_UsesRoutePattern(t *testing.T) {
 
 	require.Equal(t, "/loki/api/v1/label/{name}/values", found,
 		"path metric label must be the route template, not the resolved URL")
+}
+
+func TestVolumeRoutes_ReadLimitFromRequest(t *testing.T) {
+	const series = 101
+	for path, point := range map[string]string{
+		"/loki/api/v1/index/volume":       `"value":[1,"1"]`,
+		"/loki/api/v1/index/volume_range": `"values":[[1,"1"]]`,
+	} {
+		result := make([]string, series)
+		for i := range result {
+			result[i] = fmt.Sprintf(`{"metric":{"app":"%d"},%s}`, i, point)
+		}
+		srv := mkUpstreamServer(t, map[string]http.HandlerFunc{
+			path: func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = fmt.Fprintf(w, `{"status":"success","data":{"resultType":"vector","result":[%s]}}`, strings.Join(result, ","))
+			},
+		})
+		t.Cleanup(srv.Close)
+
+		form := httptest.NewRequest(http.MethodPost, path, strings.NewReader("limit=2"))
+		form.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		for name, tc := range map[string]struct {
+			req  *http.Request
+			want int
+		}{
+			"GET":     {httptest.NewRequest(http.MethodGet, path+"?limit=2", nil), 2},
+			"POST":    {form, 2},
+			"default": {httptest.NewRequest(http.MethodGet, path, nil), 100},
+		} {
+			t.Run(path+" "+name, func(t *testing.T) {
+				rr := httptest.NewRecorder()
+				mustMux(t, log.NewNopLogger(), mkConfig(srv.URL)).ServeHTTP(rr, tc.req)
+				require.Equal(t, tc.want, strings.Count(rr.Body.String(), `"metric"`))
+			})
+		}
+	}
 }

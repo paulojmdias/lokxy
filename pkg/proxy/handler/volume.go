@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -46,7 +47,7 @@ type Volume struct {
 }
 
 // HandleLokiVolume aggregates volume data from multiple Loki instances
-func HandleLokiVolume(ctx context.Context, w http.ResponseWriter, results <-chan *proxyresponse.BackendResponse, _ []string, logger log.Logger) {
+func HandleLokiVolume(ctx context.Context, w http.ResponseWriter, results <-chan *proxyresponse.BackendResponse, limit int, logger log.Logger) {
 	ctx, span := traces.CreateSpan(ctx, "handle_volume")
 	defer span.End()
 
@@ -138,15 +139,12 @@ func HandleLokiVolume(ctx context.Context, w http.ResponseWriter, results <-chan
 		}
 	}
 
-	// Convert map back to slice and sort for consistency
+	// Convert map back to slice, largest first, and apply the limit
 	for _, volume := range volumeMap {
 		mergedVolumes = append(mergedVolumes, *volume)
 	}
-
-	// Sort by metric key for consistent ordering
-	sort.Slice(mergedVolumes, func(i, j int) bool {
-		return createMetricKey(mergedVolumes[i].Metric) < createMetricKey(mergedVolumes[j].Metric)
-	})
+	sortVolumes(mergedVolumes)
+	mergedVolumes = mergedVolumes[:min(limit, len(mergedVolumes))]
 
 	// Determine result type - default to vector unless we have matrix data
 	resultType := resultTypeVector
@@ -173,7 +171,7 @@ func HandleLokiVolume(ctx context.Context, w http.ResponseWriter, results <-chan
 }
 
 // HandleLokiVolumeRange handles the volume_range endpoint
-func HandleLokiVolumeRange(ctx context.Context, w http.ResponseWriter, results <-chan *proxyresponse.BackendResponse, _ []string, logger log.Logger) {
+func HandleLokiVolumeRange(ctx context.Context, w http.ResponseWriter, results <-chan *proxyresponse.BackendResponse, limit int, logger log.Logger) {
 	ctx, span := traces.CreateSpan(ctx, "handle_volume_range")
 	defer span.End()
 
@@ -253,14 +251,12 @@ func HandleLokiVolumeRange(ctx context.Context, w http.ResponseWriter, results <
 		}
 	}
 
-	// Convert map back to slice and sort
+	// Convert map back to slice, apply the limit, and sort largest first
 	for _, volume := range volumeMap {
 		mergedVolumes = append(mergedVolumes, *volume)
 	}
-
-	sort.Slice(mergedVolumes, func(i, j int) bool {
-		return createMetricKey(mergedVolumes[i].Metric) < createMetricKey(mergedVolumes[j].Metric)
-	})
+	mergedVolumes = limitVolumesPerStep(mergedVolumes, limit)
+	sortVolumes(mergedVolumes)
 
 	// Prepare the final response - always matrix for volume_range
 	finalResponse := VolumeResponse{
@@ -278,6 +274,65 @@ func HandleLokiVolumeRange(ctx context.Context, w http.ResponseWriter, results <
 		level.Error(logger).Log("msg", "Failed to encode final volume_range response", "err", err)
 	}
 	encSpan.End()
+}
+
+// sortVolumes sorts by first value, largest first, then by metric key, as Loki does.
+func sortVolumes(volumes []Volume) {
+	first := func(v Volume) int64 {
+		point := v.Value
+		if len(v.Values) > 0 {
+			point = v.Values[0]
+		}
+		if len(point) < 2 {
+			return 0
+		}
+		return parseVolumeValue(point[1])
+	}
+	sort.Slice(volumes, func(i, j int) bool {
+		a, b := first(volumes[i]), first(volumes[j])
+		if a == b {
+			return createMetricKey(volumes[i].Metric) < createMetricKey(volumes[j].Metric)
+		}
+		return a > b
+	})
+}
+
+// limitVolumesPerStep keeps the largest values of each timestamp and drops
+// volumes left empty. Loki applies the limit to each step, not to the whole range.
+func limitVolumesPerStep(volumes []Volume, limit int) []Volume {
+	// Equal values are kept in metric key order
+	sort.Slice(volumes, func(i, j int) bool {
+		return createMetricKey(volumes[i].Metric) < createMetricKey(volumes[j].Metric)
+	})
+
+	steps := make(map[float64][]*[]any)
+	for _, volume := range volumes {
+		for i, point := range volume.Values {
+			if len(point) < 2 {
+				continue
+			}
+			if ts, ok := point[0].(float64); ok {
+				steps[ts] = append(steps[ts], &volume.Values[i])
+			}
+		}
+	}
+
+	for _, points := range steps {
+		if len(points) <= limit {
+			continue
+		}
+		sort.SliceStable(points, func(i, j int) bool {
+			return parseVolumeValue((*points[i])[1]) > parseVolumeValue((*points[j])[1])
+		})
+		for _, point := range points[limit:] {
+			*point = nil
+		}
+	}
+
+	for i := range volumes {
+		volumes[i].Values = slices.DeleteFunc(volumes[i].Values, func(point []any) bool { return point == nil })
+	}
+	return slices.DeleteFunc(volumes, func(v Volume) bool { return len(v.Values) == 0 })
 }
 
 // createMetricKey creates a consistent key from metric labels for aggregation

@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -281,6 +282,24 @@ func (p *Proxy) Handler() func(http.ResponseWriter, *http.Request) {
 		})
 	})
 
+	volumeRoutes := map[string]func(context.Context, http.ResponseWriter, <-chan *proxyresponse.BackendResponse, int, log.Logger){
+		"/loki/api/v1/index/volume":       handler.HandleLokiVolume,
+		"/loki/api/v1/index/volume_range": handler.HandleLokiVolumeRange,
+	}
+	for path, handlerFunc := range volumeRoutes {
+		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
+			span := trace.SpanFromContext(r.Context())
+			span.SetAttributes(attribute.String("proxy.route_type", "api_route"))
+			p.fanoutRequest(w, r, func(ctx context.Context, w http.ResponseWriter, results <-chan *proxyresponse.BackendResponse, _ []string, logger log.Logger) {
+				limit, _ := strconv.Atoi(r.FormValue("limit"))
+				if limit <= 0 {
+					limit = 100 // Loki's default; Loki rejects invalid values itself
+				}
+				handlerFunc(ctx, w, results, limit, logger)
+			})
+		})
+	}
+
 	// Intercept Grafana datasource health check on /loki/api/v1/query.
 	// Grafana sends query=vector(1)+vector(1) and expects exactly one vector
 	// result with value "2".  Because lokxy fans out to multiple backends the
@@ -302,15 +321,13 @@ func (p *Proxy) Handler() func(http.ResponseWriter, *http.Request) {
 
 	// Variable to hold the API routes and their corresponding handlers
 	apiRoutes := map[string]transformFn{
-		"/loki/api/v1/query_range":        handler.HandleLokiQueries,
-		"/loki/api/v1/series":             handler.HandleLokiSeries,
-		"/loki/api/v1/index/stats":        handler.HandleLokiStats,
-		"/loki/api/v1/labels":             handler.HandleLokiLabels,
-		"/loki/api/v1/index/volume":       handler.HandleLokiVolume,
-		"/loki/api/v1/index/volume_range": handler.HandleLokiVolumeRange,
-		"/loki/api/v1/detected_labels":    handler.HandleLokiDetectedLabels,
-		"/loki/api/v1/patterns":           handler.HandleLokiPatterns,
-		"/loki/api/v1/detected_fields":    handler.HandleLokiDetectedFields,
+		"/loki/api/v1/query_range":     handler.HandleLokiQueries,
+		"/loki/api/v1/series":          handler.HandleLokiSeries,
+		"/loki/api/v1/index/stats":     handler.HandleLokiStats,
+		"/loki/api/v1/labels":          handler.HandleLokiLabels,
+		"/loki/api/v1/detected_labels": handler.HandleLokiDetectedLabels,
+		"/loki/api/v1/patterns":        handler.HandleLokiPatterns,
+		"/loki/api/v1/detected_fields": handler.HandleLokiDetectedFields,
 	}
 	for path, handlerFunc := range apiRoutes {
 		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
