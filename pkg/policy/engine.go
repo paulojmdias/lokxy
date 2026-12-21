@@ -1,0 +1,400 @@
+package policy
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/prometheus/prometheus/model/labels"
+)
+
+// Result is the overall outcome of an evaluation.
+type Result string
+
+// Evaluation results.
+const (
+	ResultPass       Result = "pass"
+	ResultWarn       Result = "warn"
+	ResultReject     Result = "reject"
+	ResultParseError Result = "parse_error"
+	ResultUnrouted   Result = "unrouted"
+)
+
+// Outcomes recorded in FiredRule.
+const (
+	OutcomeViolation = "violation"
+	OutcomeAllowed   = "allowed"
+)
+
+const queryTagsHeader = "X-Query-Tags"
+
+// Request is the input of Evaluate.
+type Request struct {
+	// Pattern is the inner ServeMux route pattern; "/" means unrouted.
+	Pattern string
+	// Path is the raw URL path. Optional; only used to name unrouted paths in
+	// messages.
+	Path string
+	// Queries are the LogQL strings extracted from the request (see ExtractQueries).
+	Queries []string
+	Header  http.Header
+}
+
+// Violation is a rule (or default/parse/unrouted policy) that objected to a request.
+type Violation struct {
+	// Rule is empty for default_action, on_parse_error and unrouted_paths.
+	Rule        string
+	Enforcement string
+	Reason      string
+	Missing     []string
+	DocsURL     string
+}
+
+// FiredRule records a rule that matched the request.
+type FiredRule struct {
+	Name        string
+	Action      string
+	Enforcement string
+	Outcome     string
+}
+
+// Decision is the result of evaluating a request.
+type Decision struct {
+	Result     Result
+	Violations []Violation
+	// Warnings are ready-to-send messages for every warn-mode violation.
+	Warnings   []string
+	FiredRules []FiredRule
+	// ParseErr is set when a query failed to parse, whatever on_parse_error says.
+	ParseErr error
+}
+
+// Rejected reports whether the request must not be forwarded.
+func (d Decision) Rejected() bool { return d.Result == ResultReject }
+
+// Message is the rejection body: every enforced violation, one per line.
+func (d Decision) Message() string {
+	var sb strings.Builder
+	sb.WriteString("query rejected by lokxy policy:")
+	for _, v := range d.Violations {
+		if v.Enforcement != EnforcementEnforce {
+			continue
+		}
+		sb.WriteString("\n- ")
+		if v.Rule != "" {
+			sb.WriteString(v.Rule + ": ")
+		}
+		sb.WriteString(v.Reason)
+		if len(v.Missing) > 0 {
+			sb.WriteString(" (missing: " + strings.Join(v.Missing, ", ") + ")")
+		}
+		if v.DocsURL != "" {
+			sb.WriteString(". See " + v.DocsURL)
+		}
+	}
+	return sb.String()
+}
+
+func (v Violation) warning() string {
+	s := fmt.Sprintf("lokxy policy %s (warn): %s", v.Rule, v.Reason)
+	if len(v.Missing) > 0 {
+		s += " (missing: " + strings.Join(v.Missing, ", ") + ")"
+	}
+	return s
+}
+
+// WriteError writes d.Message() as a Loki-style JSON error.
+func WriteError(w http.ResponseWriter, status int, d Decision) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(struct {
+		Status string `json:"status"`
+		Error  string `json:"error"`
+	}{"error", d.Message()})
+}
+
+type compiledCond struct {
+	Condition
+	header string // canonical header name
+	tag    string // lower-cased tag key
+	re     *regexp.Regexp
+	types  []labels.MatchType
+}
+
+type compiledRule struct {
+	Rule
+	endpoints []string
+	when      []compiledCond
+	hasQuery  bool
+	require   []Requirement
+}
+
+// Engine is an immutable compiled rule set; Evaluate is safe for concurrent use.
+type Engine struct {
+	cfg    Config
+	rules  []compiledRule
+	hasTag bool
+}
+
+var matchTypeOf = map[string]labels.MatchType{
+	"=": labels.MatchEqual, "!=": labels.MatchNotEqual,
+	"=~": labels.MatchRegexp, "!~": labels.MatchNotRegexp,
+}
+
+// Compile validates cfg and compiles every regex and condition once.
+func Compile(cfg Config) (*Engine, error) {
+	cfg.Rules = slices.Clone(cfg.Rules)
+	for i := range cfg.Rules {
+		cfg.Rules[i].When = slices.Clone(cfg.Rules[i].When)
+		cfg.Rules[i].Require = slices.Clone(cfg.Rules[i].Require)
+	}
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	e := &Engine{cfg: cfg, rules: make([]compiledRule, 0, len(cfg.Rules))}
+	for _, r := range cfg.Rules {
+		cr := compiledRule{Rule: r, endpoints: r.Endpoints, require: r.Require}
+		for _, c := range r.When {
+			cc := compiledCond{Condition: c}
+			if c.Regex != "" {
+				cc.re = regexp.MustCompile("^(?:" + c.Regex + ")$") // validated above
+			}
+			for _, t := range c.Types {
+				cc.types = append(cc.types, matchTypeOf[t])
+			}
+			switch c.Source {
+			case SourceHeader:
+				cc.header = http.CanonicalHeaderKey(c.Name)
+			case SourceQueryTag:
+				cc.tag = strings.ToLower(c.Name)
+				e.hasTag = true
+			default:
+				cr.hasQuery = true
+			}
+			cr.when = append(cr.when, cc)
+		}
+		e.rules = append(e.rules, cr)
+	}
+	return e, nil
+}
+
+// Evaluate runs the rules in declaration order (RFC 0001 "Evaluation model").
+func (e *Engine) Evaluate(req Request) Decision {
+	if req.Pattern == PatternUnrouted {
+		if e.cfg.UnroutedPaths == ModeBlock {
+			reason := "path is not routed and unrouted_paths is block"
+			if req.Path != "" {
+				reason = fmt.Sprintf("path %s is not routed and unrouted_paths is block", req.Path)
+			}
+			return Decision{Result: ResultReject, Violations: []Violation{{Enforcement: EnforcementEnforce, Reason: reason}}}
+		}
+		return Decision{Result: ResultUnrouted}
+	}
+
+	var groups []group
+	for _, q := range req.Queries {
+		g, err := parseGroups(q)
+		if err != nil {
+			d := Decision{Result: ResultParseError, ParseErr: err}
+			if e.cfg.OnParseError == ModeBlock {
+				d.Result = ResultReject
+				d.Violations = []Violation{{Enforcement: EnforcementEnforce, Reason: "cannot parse query: " + err.Error()}}
+			}
+			return d
+		}
+		groups = append(groups, g...)
+	}
+
+	var tags map[string][]string
+	if e.hasTag {
+		tags = parseQueryTags(req.Header)
+	}
+
+	var d Decision
+	matched := false
+rules:
+	for i := range e.rules {
+		r := &e.rules[i]
+		if !slices.Contains(r.endpoints, req.Pattern) {
+			continue
+		}
+		var matchedGroups []group
+		if !r.matches(req.Header, tags, groups, &matchedGroups) {
+			continue
+		}
+		matched = true
+		fired := FiredRule{Name: r.Name, Action: r.Action, Enforcement: r.Enforcement, Outcome: OutcomeAllowed}
+
+		switch r.Action {
+		case ActionAllow:
+			d.FiredRules = append(d.FiredRules, fired)
+			break rules
+		case ActionBlock:
+			d.violate(r, nil)
+			fired.Outcome = OutcomeViolation
+			d.FiredRules = append(d.FiredRules, fired)
+			if r.Enforcement == EnforcementEnforce {
+				break rules
+			}
+		case ActionRequireMatcher:
+			if missing := r.missing(matchedGroups); len(missing) > 0 {
+				d.violate(r, missing)
+				fired.Outcome = OutcomeViolation
+			}
+			d.FiredRules = append(d.FiredRules, fired)
+		}
+	}
+
+	if !matched && e.cfg.DefaultAction == ModeBlock {
+		d.Violations = append(d.Violations, Violation{Enforcement: EnforcementEnforce, Reason: e.cfg.DefaultReason})
+	}
+
+	d.Result = ResultPass
+	for _, v := range d.Violations {
+		if v.Enforcement == EnforcementEnforce {
+			d.Result = ResultReject
+			break
+		}
+		d.Result = ResultWarn
+	}
+	if d.Result == ResultReject {
+		d.Warnings = nil
+	}
+	return d
+}
+
+func (d *Decision) violate(r *compiledRule, missing []string) {
+	v := Violation{Rule: r.Name, Enforcement: r.Enforcement, Reason: r.Reason, Missing: missing, DocsURL: r.DocsURL}
+	d.Violations = append(d.Violations, v)
+	if v.Enforcement == EnforcementWarn {
+		d.Warnings = append(d.Warnings, v.warning())
+	}
+}
+
+// matches reports whether every condition holds. Header and tag conditions
+// are checked once; query conditions per group. matchedGroups receives the
+// groups on which all query conditions held (every group if there are none).
+func (r *compiledRule) matches(h http.Header, tags map[string][]string, groups []group, matchedGroups *[]group) bool {
+	for i := range r.when {
+		c := &r.when[i]
+		switch c.Source {
+		case SourceHeader:
+			if !c.matchStrings(h.Values(c.header)) {
+				return false
+			}
+		case SourceQueryTag:
+			if !c.matchStrings(tags[c.tag]) {
+				return false
+			}
+		}
+	}
+	if !r.hasQuery {
+		*matchedGroups = groups
+		return true
+	}
+	for _, g := range groups {
+		ok := true
+		for i := range r.when {
+			if c := &r.when[i]; c.Source == SourceQuery && !c.matchGroup(g) {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			*matchedGroups = append(*matchedGroups, g)
+		}
+	}
+	return len(*matchedGroups) > 0
+}
+
+// matchStrings tests header or tag values: any value may satisfy the condition.
+func (c *compiledCond) matchStrings(vals []string) bool {
+	if len(vals) == 0 {
+		return false
+	}
+	if len(c.Values) == 0 && c.re == nil {
+		return true
+	}
+	for _, v := range vals {
+		if c.re != nil && c.re.MatchString(v) {
+			return true
+		}
+		if slices.Contains(c.Values, v) {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *compiledCond) matchGroup(g group) bool {
+	if c.EmptySelector {
+		return slices.IndexFunc(g, func(m *labels.Matcher) bool { return !isCatchAll(m) }) < 0
+	}
+	if c.Absent {
+		return slices.IndexFunc(g, func(m *labels.Matcher) bool { return m.Name == c.Name }) < 0
+	}
+	for _, m := range g {
+		if m.Name != c.Name || (len(c.types) > 0 && !slices.Contains(c.types, m.Type)) {
+			continue
+		}
+		switch {
+		case len(c.Values) > 0:
+			if slices.ContainsFunc(c.Values, m.Matches) {
+				return true
+			}
+		case c.re != nil:
+			if c.re.MatchString(m.Value) {
+				return true
+			}
+		default:
+			return true
+		}
+	}
+	return false
+}
+
+// missing returns the required labels not satisfied by every matched group,
+// in requirement order and without duplicates.
+func (r *compiledRule) missing(groups []group) []string {
+	var out []string
+	for _, g := range groups {
+		for _, q := range r.require {
+			if satisfies(g, q) || slices.Contains(out, q.Name) {
+				continue
+			}
+			out = append(out, q.Name)
+		}
+	}
+	return out
+}
+
+func satisfies(g group, q Requirement) bool {
+	for _, m := range g {
+		if m.Name == q.Name && slices.Contains(q.Types, m.Type.String()) && (q.AllowCatchAll || !isCatchAll(m)) {
+			return true
+		}
+	}
+	return false
+}
+
+// parseQueryTags parses X-Query-Tags ("k=v,k2=v2") into lower-cased keys.
+func parseQueryTags(h http.Header) map[string][]string {
+	var tags map[string][]string
+	for _, line := range h.Values(queryTagsHeader) {
+		for pair := range strings.SplitSeq(line, ",") {
+			k, v, ok := strings.Cut(pair, "=")
+			if !ok {
+				continue
+			}
+			if tags == nil {
+				tags = map[string][]string{}
+			}
+			k = strings.ToLower(strings.TrimSpace(k))
+			tags[k] = append(tags[k], strings.TrimSpace(v))
+		}
+	}
+	return tags
+}

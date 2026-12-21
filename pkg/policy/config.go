@@ -1,0 +1,278 @@
+// Package policy implements the lokxy query policy engine (RFC 0001).
+//
+// It is a pure library: it parses LogQL, evaluates operator-defined rules
+// against stream selectors and request headers, and returns a Decision. It
+// does not touch the proxy, the HTTP server or the metrics pipeline.
+package policy
+
+import (
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+)
+
+// Rule actions.
+const (
+	ActionAllow          = "allow"
+	ActionBlock          = "block"
+	ActionRequireMatcher = "require_matcher"
+	ActionInjectMatcher  = "inject_matcher"
+)
+
+// Enforcement modes and top-level settings.
+const (
+	EnforcementWarn    = "warn"
+	EnforcementEnforce = "enforce"
+
+	// ModeAllow and ModeBlock are the values of default_action,
+	// on_parse_error and unrouted_paths.
+	ModeAllow = "allow"
+	ModeBlock = "block"
+)
+
+// Condition sources.
+const (
+	SourceQuery    = "query"
+	SourceHeader   = "header"
+	SourceQueryTag = "query_tag"
+)
+
+// DefaultReason is used when default_action is block and no reason is set.
+const DefaultReason = "Query rejected by default policy"
+
+// Config is the query_policies section of the lokxy configuration.
+type Config struct {
+	Enabled       bool     `yaml:"enabled"`
+	DefaultAction string   `yaml:"default_action"`
+	DefaultReason string   `yaml:"default_reason"`
+	OnParseError  string   `yaml:"on_parse_error"`
+	UnroutedPaths string   `yaml:"unrouted_paths"`
+	LogHeaders    []string `yaml:"log_headers"`
+	Rules         []Rule   `yaml:"rules"`
+}
+
+// Rule is a single policy rule.
+type Rule struct {
+	Name        string        `yaml:"name"`
+	Action      string        `yaml:"action"`
+	Enforcement string        `yaml:"enforcement"`
+	Reason      string        `yaml:"reason"`
+	DocsURL     string        `yaml:"docs_url"`
+	Endpoints   []string      `yaml:"endpoints"`
+	When        []Condition   `yaml:"when"`
+	Require     []Requirement `yaml:"require"`
+	Inject      *Injection    `yaml:"inject"`
+}
+
+// Condition is one entry of a rule's when list. All conditions of a rule must
+// match.
+type Condition struct {
+	Source        string   `yaml:"source"`
+	Name          string   `yaml:"name"`
+	Values        []string `yaml:"values"`
+	Regex         string   `yaml:"regex"`
+	Types         []string `yaml:"types"`
+	Absent        bool     `yaml:"absent"`
+	EmptySelector bool     `yaml:"empty_selector"`
+}
+
+// UnmarshalYAML accepts `value: x` as shorthand for `values: [x]`.
+func (c *Condition) UnmarshalYAML(unmarshal func(any) error) error {
+	type plain Condition // drops the method set to avoid recursion
+	aux := struct {
+		plain `yaml:",inline"`
+		Value *string `yaml:"value"`
+	}{}
+	if err := unmarshal(&aux); err != nil {
+		return err
+	}
+	*c = Condition(aux.plain)
+	if aux.Value != nil {
+		if len(c.Values) > 0 {
+			return errors.New("condition sets both value and values")
+		}
+		c.Values = []string{*aux.Value}
+	}
+	return nil
+}
+
+// Requirement is one entry of a require_matcher rule's require list.
+type Requirement struct {
+	Name          string   `yaml:"name"`
+	Types         []string `yaml:"types"`
+	AllowCatchAll bool     `yaml:"allow_catch_all"`
+}
+
+// Injection describes the matcher added by an inject_matcher rule. It is not
+// supported yet; Validate rejects inject_matcher rules.
+type Injection struct {
+	Name     string `yaml:"name"`
+	Value    string `yaml:"value"`
+	Type     string `yaml:"type"`
+	IfAbsent bool   `yaml:"if_absent"`
+}
+
+var (
+	matcherTypes = []string{"=", "!=", "=~", "!~"}
+	// DefaultRequireTypes are the matcher types that satisfy a requirement.
+	DefaultRequireTypes = []string{"=", "=~"}
+)
+
+// applyDefaults fills unset fields in place.
+func (c *Config) applyDefaults() {
+	if c.DefaultAction == "" {
+		c.DefaultAction = ModeAllow
+	}
+	if c.DefaultReason == "" {
+		c.DefaultReason = DefaultReason
+	}
+	if c.OnParseError == "" {
+		c.OnParseError = ModeAllow
+	}
+	if c.UnroutedPaths == "" {
+		c.UnroutedPaths = ModeAllow
+	}
+	for i := range c.Rules {
+		r := &c.Rules[i]
+		if r.Enforcement == "" {
+			r.Enforcement = EnforcementWarn
+		}
+		if len(r.Endpoints) == 0 {
+			r.Endpoints = slices.Clone(DefaultEndpoints)
+		}
+		for j := range r.When {
+			if r.When[j].Source == "" {
+				r.When[j].Source = SourceQuery
+			}
+		}
+		for j := range r.Require {
+			if len(r.Require[j].Types) == 0 {
+				r.Require[j].Types = slices.Clone(DefaultRequireTypes)
+			}
+		}
+	}
+}
+
+// Validate applies defaults and checks every rule described in the RFC
+// "Validation" section. Errors name the rule index and name.
+func (c *Config) Validate() error {
+	c.applyDefaults()
+
+	for _, f := range []struct{ field, val string }{
+		{"default_action", c.DefaultAction},
+		{"on_parse_error", c.OnParseError},
+		{"unrouted_paths", c.UnroutedPaths},
+	} {
+		if f.val != ModeAllow && f.val != ModeBlock {
+			return fmt.Errorf("%s: invalid value %q (want allow or block)", f.field, f.val)
+		}
+	}
+
+	seen := make(map[string]int, len(c.Rules))
+	for i := range c.Rules {
+		r := &c.Rules[i]
+		if err := r.validate(); err != nil {
+			return fmt.Errorf("rule[%d] %q: %w", i, r.Name, err)
+		}
+		if prev, dup := seen[r.Name]; dup {
+			return fmt.Errorf("rule[%d] %q: duplicate name (first used by rule[%d])", i, r.Name, prev)
+		}
+		seen[r.Name] = i
+	}
+	return nil
+}
+
+func (r *Rule) validate() error {
+	if strings.TrimSpace(r.Name) == "" {
+		return errors.New("name is required")
+	}
+	switch r.Action {
+	case ActionAllow, ActionBlock, ActionRequireMatcher:
+	case ActionInjectMatcher:
+		return errors.New("action inject_matcher is not supported yet (RFC 0001 phase 2)")
+	default:
+		return fmt.Errorf("invalid action %q (want allow, block or require_matcher)", r.Action)
+	}
+	if r.Enforcement != EnforcementWarn && r.Enforcement != EnforcementEnforce {
+		return fmt.Errorf("invalid enforcement %q (want warn or enforce)", r.Enforcement)
+	}
+	if (r.Action == ActionBlock || r.Action == ActionRequireMatcher) && strings.TrimSpace(r.Reason) == "" {
+		return fmt.Errorf("reason is required for action %s", r.Action)
+	}
+	for _, e := range r.Endpoints {
+		if !slices.Contains(KnownEndpoints, e) {
+			return fmt.Errorf("unknown endpoint %q", e)
+		}
+	}
+	for j := range r.When {
+		if err := r.When[j].validate(); err != nil {
+			return fmt.Errorf("when[%d]: %w", j, err)
+		}
+	}
+
+	if r.Action == ActionRequireMatcher {
+		if len(r.Require) == 0 {
+			return errors.New("require must list at least one label for action require_matcher")
+		}
+		for j, q := range r.Require {
+			if q.Name == "" {
+				return fmt.Errorf("require[%d]: name is required", j)
+			}
+			if err := checkTypes(q.Types); err != nil {
+				return fmt.Errorf("require[%d]: %w", j, err)
+			}
+		}
+	} else if len(r.Require) > 0 {
+		return fmt.Errorf("require is only valid with action require_matcher, not %s", r.Action)
+	}
+	if r.Inject != nil {
+		return fmt.Errorf("inject is only valid with action inject_matcher, not %s", r.Action)
+	}
+	return nil
+}
+
+func (c *Condition) validate() error {
+	switch c.Source {
+	case SourceQuery, SourceHeader, SourceQueryTag:
+	default:
+		return fmt.Errorf("invalid source %q (want query, header or query_tag)", c.Source)
+	}
+	if len(c.Values) > 0 && c.Regex != "" {
+		return errors.New("values and regex are mutually exclusive")
+	}
+	if c.Regex != "" {
+		if _, err := regexp.Compile("^(?:" + c.Regex + ")$"); err != nil {
+			return fmt.Errorf("invalid regex: %w", err)
+		}
+	}
+	if c.Source != SourceQuery && (len(c.Types) > 0 || c.Absent || c.EmptySelector) {
+		return fmt.Errorf("types, absent and empty_selector are only valid with source query, not %s", c.Source)
+	}
+	if err := checkTypes(c.Types); err != nil {
+		return err
+	}
+	if c.EmptySelector {
+		if c.Name != "" || len(c.Values) > 0 || c.Regex != "" || c.Absent || len(c.Types) > 0 {
+			return errors.New("empty_selector cannot be combined with name, values, regex, types or absent")
+		}
+		return nil
+	}
+	if c.Name == "" {
+		return errors.New("name is required")
+	}
+	if c.Absent && (len(c.Values) > 0 || c.Regex != "" || len(c.Types) > 0) {
+		return errors.New("absent cannot be combined with values, regex or types")
+	}
+	return nil
+}
+
+func checkTypes(types []string) error {
+	for _, t := range types {
+		if !slices.Contains(matcherTypes, t) {
+			return fmt.Errorf("invalid matcher type %q (want =, !=, =~ or !~)", t)
+		}
+	}
+	return nil
+}

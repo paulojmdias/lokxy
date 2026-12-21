@@ -1,0 +1,133 @@
+package policy
+
+import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+
+	"github.com/prometheus/prometheus/model/labels"
+	"github.com/stretchr/testify/require"
+)
+
+func TestIsCatchAll(t *testing.T) {
+	tests := []struct {
+		t    labels.MatchType
+		v    string
+		want bool
+	}{
+		{labels.MatchRegexp, ".*", true},
+		{labels.MatchRegexp, ".+", true},
+		{labels.MatchRegexp, ".*?", true},
+		{labels.MatchRegexp, ".+?", true},
+		{labels.MatchRegexp, "pay.*", false},
+		{labels.MatchNotEqual, "", true},
+		{labels.MatchNotEqual, "x", false},
+		{labels.MatchNotRegexp, "", true},
+		{labels.MatchNotRegexp, "x", false},
+		{labels.MatchEqual, "", false},
+		{labels.MatchEqual, ".*", false},
+	}
+	for _, tc := range tests {
+		m, err := labels.NewMatcher(tc.t, "l", tc.v)
+		require.NoError(t, err)
+		require.Equal(t, tc.want, isCatchAll(m), "%s%q", tc.t, tc.v)
+	}
+}
+
+func TestParseGroups(t *testing.T) {
+	tests := []struct {
+		q    string
+		want int
+		err  bool
+	}{
+		{`{a="b"}`, 1, false},
+		{`{}`, 1, false},
+		{`{app=~".*", ns!=""}`, 1, false},
+		{`vector(1)+vector(1)`, 0, false},
+		{`rate({a="b"}[5m]) / rate({c="d"}[5m])`, 2, false},
+		{`sum(rate({a="b"}[5m])) / rate({}[1m])`, 2, false},
+		{`{a="b"} |= "x"`, 1, false},
+		{`{a=`, 0, true},
+	}
+	for _, tc := range tests {
+		g, err := parseGroups(tc.q)
+		if tc.err {
+			require.Error(t, err, tc.q)
+			continue
+		}
+		require.NoError(t, err, tc.q)
+		require.Len(t, g, tc.want, tc.q)
+	}
+}
+
+func TestExtractQueries(t *testing.T) {
+	form := url.Values{"query": {`{a="b"}`}}.Encode()
+	tests := []struct {
+		name    string
+		req     func() *http.Request
+		pattern string
+		want    []string
+	}{
+		{"get query", func() *http.Request {
+			return httptest.NewRequest(http.MethodGet, "/x?query="+url.QueryEscape(`{a="b"}`), nil)
+		}, EndpointQuery, []string{`{a="b"}`}},
+		{"absent", func() *http.Request {
+			return httptest.NewRequest(http.MethodGet, "/x", nil)
+		}, EndpointLabels, nil},
+		{"empty value", func() *http.Request {
+			return httptest.NewRequest(http.MethodGet, "/x?query=", nil)
+		}, EndpointQuery, nil},
+		{"series match[]", func() *http.Request {
+			return httptest.NewRequest(http.MethodGet, "/x?match[]="+url.QueryEscape(`{a="b"}`)+"&match[]="+url.QueryEscape(`{c=~".+"}`), nil)
+		}, EndpointSeries, []string{`{a="b"}`, `{c=~".+"}`}},
+		{"series ignores query", func() *http.Request {
+			return httptest.NewRequest(http.MethodGet, "/x?query=%7Ba%3D%22b%22%7D", nil)
+		}, EndpointSeries, nil},
+		{"post form", func() *http.Request {
+			r := httptest.NewRequest(http.MethodPost, "/x", strings.NewReader(form))
+			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			return r
+		}, EndpointQueryRange, []string{`{a="b"}`}},
+		{"post with url and body", func() *http.Request {
+			return httptest.NewRequest(http.MethodPost, "/x?match[]="+url.QueryEscape(`{u="1"}`),
+				strings.NewReader(url.Values{"match[]": {`{b="2"}`}}.Encode()))
+		}, EndpointSeries, []string{`{u="1"}`, `{b="2"}`}},
+		{"post no body", func() *http.Request {
+			return httptest.NewRequest(http.MethodPost, "/x?query="+url.QueryEscape(`{a="b"}`), nil)
+		}, EndpointQuery, []string{`{a="b"}`}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := ExtractQueries(tc.req(), tc.pattern)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestExtractQueriesRestoresBody(t *testing.T) {
+	form := url.Values{"query": {`{a="b"}`}, "start": {"1"}}.Encode()
+	r := httptest.NewRequest(http.MethodPost, "/x", strings.NewReader(form))
+	_, err := ExtractQueries(r, EndpointQueryRange)
+	require.NoError(t, err)
+	b, err := io.ReadAll(r.Body)
+	require.NoError(t, err)
+	require.Equal(t, form, string(b))
+}
+
+type errReader struct{}
+
+func (errReader) Read([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }
+
+func TestExtractQueriesErrors(t *testing.T) {
+	r := httptest.NewRequest(http.MethodPost, "/x", errReader{})
+	_, err := ExtractQueries(r, EndpointQuery)
+	require.Error(t, err)
+
+	r = httptest.NewRequest(http.MethodPost, "/x", strings.NewReader("query=%zz"))
+	_, err = ExtractQueries(r, EndpointQuery)
+	require.Error(t, err)
+}

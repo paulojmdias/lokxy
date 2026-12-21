@@ -1,0 +1,162 @@
+package policy
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"gopkg.in/yaml.v2"
+)
+
+const rfcYAML = `
+enabled: true
+default_action: allow
+default_reason: ""
+on_parse_error: allow
+unrouted_paths: allow
+log_headers: [X-Forwarded-User, X-Scope-OrgID]
+rules:
+  - name: allow-sre-bot
+    action: allow
+    when:
+      - source: header
+        name: X-Forwarded-User
+        values: ["sre-bot"]
+  - name: block-empty-selector
+    action: block
+    enforcement: enforce
+    reason: Queries must select at least one specific stream, e.g. {namespace="prod", app="api"}
+    when:
+      - empty_selector: true
+  - name: require-namespace-for-payments
+    action: require_matcher
+    reason: >
+      Queries on the payments service must specify namespace,
+      e.g. {service="payments", namespace="prod"}
+    docs_url: https://wiki.example.com/logging/query-guidelines
+    when:
+      - name: service
+        values: ["payments", "payments-worker"]
+    require:
+      - name: namespace
+  - name: allow-drilldown-metadata
+    action: allow
+    endpoints: ["/loki/api/v1/patterns", "/loki/api/v1/detected_fields"]
+    when:
+      - source: query_tag
+        name: Source
+        values: ["grafana-lokiexplore-app"]
+`
+
+const rfcInject = `
+  - name: inject-default-cluster
+    action: inject_matcher
+    endpoints:
+      - /loki/api/v1/query
+    inject:
+      name: cluster
+      value: eu-prod
+      type: "="
+      if_absent: true
+`
+
+func parseCfg(t *testing.T, s string) Config {
+	t.Helper()
+	var c Config
+	require.NoError(t, yaml.Unmarshal([]byte(s), &c))
+	return c
+}
+
+func TestRFCExample(t *testing.T) {
+	c := parseCfg(t, rfcYAML)
+	require.NoError(t, c.Validate())
+	require.Len(t, c.Rules, 4)
+	require.Equal(t, []string{"sre-bot"}, c.Rules[0].When[0].Values)
+	require.Equal(t, DefaultEndpoints, c.Rules[0].Endpoints)
+	require.Equal(t, DefaultRequireTypes, c.Rules[2].Require[0].Types)
+	require.Equal(t, EnforcementWarn, c.Rules[2].Enforcement)
+	require.Equal(t, SourceQuery, c.Rules[1].When[0].Source)
+	require.Equal(t, DefaultReason, c.DefaultReason)
+
+	_, err := Compile(parseCfg(t, rfcYAML))
+	require.NoError(t, err)
+}
+
+func TestRFCExampleWithInjectFails(t *testing.T) {
+	c := parseCfg(t, rfcYAML+rfcInject)
+	err := c.Validate()
+	require.ErrorContains(t, err, `rule[4] "inject-default-cluster"`)
+	require.ErrorContains(t, err, "inject_matcher")
+	_, err = Compile(parseCfg(t, rfcYAML+rfcInject))
+	require.Error(t, err)
+}
+
+func TestDefaults(t *testing.T) {
+	c := Config{}
+	require.NoError(t, c.Validate())
+	require.Equal(t, ModeAllow, c.DefaultAction)
+	require.Equal(t, ModeAllow, c.OnParseError)
+	require.Equal(t, ModeAllow, c.UnroutedPaths)
+	require.Equal(t, DefaultReason, c.DefaultReason)
+}
+
+func TestValueShorthand(t *testing.T) {
+	var c Condition
+	require.NoError(t, yaml.Unmarshal([]byte("name: service\nvalue: payments\n"), &c))
+	require.Equal(t, []string{"payments"}, c.Values)
+	require.Equal(t, "service", c.Name)
+
+	require.Error(t, yaml.Unmarshal([]byte("name: s\nvalue: a\nvalues: [b]\n"), &c))
+	require.Error(t, yaml.Unmarshal([]byte("name: [1]\n"), &c))
+}
+
+func TestValidateErrors(t *testing.T) {
+	rule := func(extra string) string {
+		return "rules:\n  - name: r1\n    action: block\n    reason: why\n" + extra
+	}
+	tests := []struct {
+		name string
+		yaml string
+		want string
+	}{
+		{"bad default_action", "default_action: nope", "default_action"},
+		{"bad on_parse_error", "on_parse_error: nope", "on_parse_error"},
+		{"bad unrouted_paths", "unrouted_paths: nope", "unrouted_paths"},
+		{"missing name", "rules:\n  - action: allow\n", "name is required"},
+		{"duplicate name", "rules:\n  - {name: a, action: allow}\n  - {name: a, action: allow}\n", `rule[1] "a": duplicate`},
+		{"bad action", "rules:\n  - {name: a, action: nope}\n", "invalid action"},
+		{"inject rejected", "rules:\n  - {name: a, action: inject_matcher}\n", "not supported"},
+		{"bad enforcement", rule("    enforcement: nope\n"), "invalid enforcement"},
+		{"block no reason", "rules:\n  - {name: a, action: block}\n", "reason is required"},
+		{"require no reason", "rules:\n  - {name: a, action: require_matcher, require: [{name: x}]}\n", "reason is required"},
+		{"unknown endpoint", rule("    endpoints: [/nope]\n"), "unknown endpoint"},
+		{"bad source", rule("    when: [{source: nope, name: x}]\n"), "invalid source"},
+		{"values and regex", rule("    when: [{name: x, values: [a], regex: b}]\n"), "mutually exclusive"},
+		{"bad regex", rule("    when: [{name: x, regex: '('}]\n"), "invalid regex"},
+		{"types on header", rule("    when: [{source: header, name: x, types: ['=']}]\n"), "only valid with source query"},
+		{"absent on tag", rule("    when: [{source: query_tag, name: x, absent: true}]\n"), "only valid with source query"},
+		{"empty_selector on header", rule("    when: [{source: header, empty_selector: true}]\n"), "only valid with source query"},
+		{"bad condition type", rule("    when: [{name: x, types: ['<']}]\n"), "invalid matcher type"},
+		{"empty_selector with name", rule("    when: [{name: x, empty_selector: true}]\n"), "empty_selector cannot"},
+		{"empty_selector with absent", rule("    when: [{absent: true, empty_selector: true}]\n"), "empty_selector cannot"},
+		{"condition no name", rule("    when: [{values: [a]}]\n"), "name is required"},
+		{"absent with values", rule("    when: [{name: x, absent: true, values: [a]}]\n"), "absent cannot"},
+		{"require empty", "rules:\n  - {name: a, action: require_matcher, reason: r}\n", "at least one"},
+		{"require no name", "rules:\n  - {name: a, action: require_matcher, reason: r, require: [{types: ['=']}]}\n", "require[0]: name is required"},
+		{"require bad type", "rules:\n  - {name: a, action: require_matcher, reason: r, require: [{name: x, types: ['<']}]}\n", "invalid matcher type"},
+		{"require on block", rule("    require: [{name: x}]\n"), "require is only valid"},
+		{"inject on block", rule("    inject: {name: x, value: y, type: '='}\n"), "inject is only valid"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			c := parseCfg(t, tc.yaml)
+			err := c.Validate()
+			require.Error(t, err)
+			require.Contains(t, err.Error(), tc.want)
+		})
+	}
+}
+
+func TestValidErrorNamesRule(t *testing.T) {
+	c := parseCfg(t, "rules:\n  - {name: ok, action: allow}\n  - {name: bad, action: nope}\n")
+	require.ErrorContains(t, c.Validate(), `rule[1] "bad"`)
+}

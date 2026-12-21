@@ -1,0 +1,448 @@
+package policy
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+const (
+	reqNS = `
+  - name: require-ns
+    action: require_matcher
+    enforcement: enforce
+    reason: must set namespace
+    docs_url: https://docs.example/ns
+    when:
+      - {name: service, values: [payments]}
+    require:
+      - name: namespace
+`
+	emptySel = `
+  - name: no-empty
+    action: block
+    enforcement: enforce
+    reason: too broad
+    docs_url: https://docs.example/empty
+    when:
+      - empty_selector: true
+`
+)
+
+func engine(t *testing.T, top, rules string) *Engine {
+	t.Helper()
+	c := parseCfg(t, top+"\nrules:"+rules)
+	e, err := Compile(c)
+	require.NoError(t, err)
+	return e
+}
+
+func qr(queries ...string) Request {
+	return Request{Pattern: EndpointQueryRange, Queries: queries}
+}
+
+func TestEvaluateRequire(t *testing.T) {
+	tests := []struct {
+		name  string
+		rules string
+		query string
+		want  Result
+	}{
+		{"missing", reqNS, `{service="payments"}`, ResultReject},
+		{"present", reqNS, `{service="payments", namespace="prod"}`, ResultPass},
+		{"present regex", reqNS, `{service="payments", namespace=~"prod.*"}`, ResultPass},
+		{"catch-all does not satisfy", reqNS, `{service="payments", namespace=~".+"}`, ResultReject},
+		{"negative does not satisfy", reqNS, `{service="payments", namespace!="x"}`, ResultReject},
+		{"rule not matched", reqNS, `{service="other"}`, ResultPass},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			d := engine(t, "", tc.rules).Evaluate(qr(tc.query))
+			require.Equal(t, tc.want, d.Result)
+		})
+	}
+}
+
+func TestAllowCatchAll(t *testing.T) {
+	rules := `
+  - name: r
+    action: require_matcher
+    enforcement: enforce
+    reason: x
+    when: [{name: service, values: [payments]}]
+    require: [{name: namespace, allow_catch_all: true}]
+`
+	d := engine(t, "", rules).Evaluate(qr(`{service="payments", namespace=~".+"}`))
+	require.Equal(t, ResultPass, d.Result)
+}
+
+func TestRequireCustomTypes(t *testing.T) {
+	rules := `
+  - name: r
+    action: require_matcher
+    enforcement: enforce
+    reason: x
+    require: [{name: ns, types: ["!="]}]
+`
+	e := engine(t, "", rules)
+	require.Equal(t, ResultPass, e.Evaluate(qr(`{a="b", ns!="x"}`)).Result)
+	require.Equal(t, ResultReject, e.Evaluate(qr(`{a="b", ns="x"}`)).Result)
+}
+
+func TestMissingCollectsAll(t *testing.T) {
+	rules := `
+  - name: r
+    action: require_matcher
+    enforcement: enforce
+    reason: need labels
+    docs_url: https://d.example
+    require: [{name: namespace}, {name: cluster}, {name: app}]
+`
+	d := engine(t, "", rules).Evaluate(qr(`{app="x"}`))
+	require.Equal(t, ResultReject, d.Result)
+	require.Len(t, d.Violations, 1)
+	require.Equal(t, []string{"namespace", "cluster"}, d.Violations[0].Missing)
+	require.Equal(t,
+		"query rejected by lokxy policy:\n- r: need labels (missing: namespace, cluster). See https://d.example",
+		d.Message())
+}
+
+func TestWarnBlockBeforeEnforceStillRejects(t *testing.T) {
+	rules := `
+  - name: soft
+    action: block
+    reason: soft block
+` + reqNS
+	d := engine(t, "", rules).Evaluate(qr(`{service="payments"}`))
+	require.Equal(t, ResultReject, d.Result)
+	require.Len(t, d.Violations, 2)
+	require.Empty(t, d.Warnings, "warnings are dropped when rejecting")
+	require.Contains(t, d.Message(), "require-ns")
+	require.NotContains(t, d.Message(), "soft")
+}
+
+func TestWarnMode(t *testing.T) {
+	rules := `
+  - name: soft
+    action: require_matcher
+    reason: please add namespace
+    require: [{name: namespace}]
+`
+	d := engine(t, "", rules).Evaluate(qr(`{a="b"}`))
+	require.Equal(t, ResultWarn, d.Result)
+	require.Equal(t, []string{"lokxy policy soft (warn): please add namespace (missing: namespace)"}, d.Warnings)
+	require.False(t, d.Rejected())
+}
+
+func TestAllowAfterViolationDoesNotClear(t *testing.T) {
+	rules := reqNS + `
+  - name: late-allow
+    action: allow
+`
+	d := engine(t, "", rules).Evaluate(qr(`{service="payments"}`))
+	require.Equal(t, ResultReject, d.Result)
+}
+
+func TestAllowFirstBypasses(t *testing.T) {
+	rules := `
+  - name: bypass
+    action: allow
+    when:
+      - {source: header, name: x-user, values: [sre-bot]}
+` + reqNS + emptySel
+	e := engine(t, "default_action: block", rules)
+	h := http.Header{}
+	h.Set("X-User", "sre-bot")
+	d := e.Evaluate(Request{Pattern: EndpointQueryRange, Queries: []string{`{service="payments"}`, `{}`}, Header: h})
+	require.Equal(t, ResultPass, d.Result)
+	require.Equal(t, "bypass", d.FiredRules[0].Name)
+
+	d = e.Evaluate(qr(`{service="payments"}`))
+	require.Equal(t, ResultReject, d.Result)
+}
+
+func TestPerGroup(t *testing.T) {
+	e := engine(t, "", reqNS)
+	// second selector matches the rule's condition and lacks namespace
+	d := e.Evaluate(qr(`rate({service="payments", namespace="p"}[5m]) / rate({service="payments"}[5m])`))
+	require.Equal(t, ResultReject, d.Result)
+	// only the non-payments group lacks namespace: rule not matched for it
+	d = e.Evaluate(qr(`rate({service="payments", namespace="p"}[5m]) / rate({app="x"}[5m])`))
+	require.Equal(t, ResultPass, d.Result)
+	// the issue example: payments group lacks namespace
+	d = e.Evaluate(qr(`rate({service="payments"}[5m]) / rate({app="x"}[5m])`))
+	require.Equal(t, ResultReject, d.Result)
+	require.Equal(t, []string{"namespace"}, d.Violations[0].Missing)
+}
+
+func TestSeriesPooling(t *testing.T) {
+	e := engine(t, "", emptySel)
+	d := e.Evaluate(Request{Pattern: EndpointSeries, Queries: []string{`{a="b"}`, `{c=~".*"}`}})
+	require.Equal(t, ResultReject, d.Result)
+	d = e.Evaluate(Request{Pattern: EndpointSeries, Queries: []string{`{a="b"}`, `{c="d"}`}})
+	require.Equal(t, ResultPass, d.Result)
+}
+
+func TestEmptySelector(t *testing.T) {
+	e := engine(t, "", emptySel)
+	tests := []struct {
+		q    string
+		want Result
+	}{
+		{`vector(1)+vector(1)`, ResultPass},
+		{`{}`, ResultReject},
+		{`{app=~".*", ns!=""}`, ResultReject},
+		{`{app=~".*", ns="x"}`, ResultPass},
+		{`{app="x"}`, ResultPass},
+		{`rate({}[5m])`, ResultReject},
+	}
+	for _, tc := range tests {
+		require.Equal(t, tc.want, e.Evaluate(qr(tc.q)).Result, tc.q)
+	}
+}
+
+func TestZeroGroupsHeaderRuleStillApplies(t *testing.T) {
+	rules := `
+  - name: hdr
+    action: block
+    enforcement: enforce
+    reason: nope
+    when: [{source: header, name: X-Bad}]
+`
+	h := http.Header{"X-Bad": {"1"}}
+	d := engine(t, "", rules).Evaluate(Request{Pattern: EndpointQuery, Queries: []string{`vector(1)`}, Header: h})
+	require.Equal(t, ResultReject, d.Result)
+}
+
+func TestValuesMatching(t *testing.T) {
+	rules := `
+  - name: pay
+    action: block
+    enforcement: enforce
+    reason: x
+    when: [{name: service, values: [payments]}]
+`
+	e := engine(t, "", rules)
+	tests := []struct {
+		q    string
+		want Result
+	}{
+		{`{service="payments"}`, ResultReject},
+		{`{service=~"pay.*"}`, ResultReject},
+		{`{service!="checkout"}`, ResultReject},
+		{`{service="checkout"}`, ResultPass},
+		{`{service!~"pay.*"}`, ResultPass},
+		{`{other="payments"}`, ResultPass},
+	}
+	for _, tc := range tests {
+		require.Equal(t, tc.want, e.Evaluate(qr(tc.q)).Result, tc.q)
+	}
+}
+
+func TestConditionTypesRegexAbsent(t *testing.T) {
+	rules := `
+  - name: eq-only
+    action: block
+    enforcement: enforce
+    reason: x
+    when: [{name: a, types: ["="]}]
+  - name: re
+    action: block
+    enforcement: enforce
+    reason: y
+    when: [{name: b, regex: "pr.*"}]
+  - name: abs
+    action: block
+    enforcement: enforce
+    reason: z
+    when: [{name: c, absent: true}, {name: d}]
+`
+	e := engine(t, "", rules)
+	require.Equal(t, "eq-only", e.Evaluate(qr(`{a="1", c="x"}`)).Violations[0].Rule)
+	require.Equal(t, ResultPass, e.Evaluate(qr(`{a=~"1", c="x"}`)).Result)
+	require.Equal(t, "re", e.Evaluate(qr(`{b="prod", c="x"}`)).Violations[0].Rule)
+	require.Equal(t, "re", e.Evaluate(qr(`{b=~"prod|dev", c="x"}`)).Violations[0].Rule)
+	require.Equal(t, ResultPass, e.Evaluate(qr(`{b="xprod", c="x"}`)).Result, "regex is anchored")
+	require.Equal(t, "abs", e.Evaluate(qr(`{d="1"}`)).Violations[0].Rule)
+	require.Equal(t, ResultPass, e.Evaluate(qr(`{d="1", c="1"}`)).Result)
+}
+
+func TestHeaderConditions(t *testing.T) {
+	rules := `
+  - name: h
+    action: block
+    enforcement: enforce
+    reason: x
+    when: [{source: header, name: x-forwarded-user, values: [alice]}]
+  - name: hre
+    action: block
+    enforcement: enforce
+    reason: y
+    when: [{source: header, name: X-Scope-OrgID, regex: "t-.*"}]
+`
+	e := engine(t, "", rules)
+	ev := func(h http.Header) Decision {
+		return e.Evaluate(Request{Pattern: EndpointQuery, Queries: []string{`{a="b"}`}, Header: h})
+	}
+	require.Equal(t, ResultPass, ev(nil).Result)
+	require.Equal(t, ResultReject, ev(http.Header{"X-Forwarded-User": {"alice"}}).Result)
+	require.Equal(t, ResultPass, ev(http.Header{"X-Forwarded-User": {"bob"}}).Result)
+	require.Equal(t, ResultReject, ev(http.Header{"X-Forwarded-User": {"bob", "alice"}}).Result, "multi-value")
+	require.Equal(t, "hre", ev(http.Header{"X-Scope-Orgid": {"t-1"}}).Violations[0].Rule)
+	require.Equal(t, ResultPass, ev(http.Header{"X-Scope-Orgid": {"xt-1"}}).Result)
+
+	// header presence only
+	e2 := engine(t, "", "\n  - {name: p, action: block, enforcement: enforce, reason: r, when: [{source: header, name: X-Any}]}\n")
+	require.Equal(t, ResultReject, e2.Evaluate(Request{Pattern: EndpointQuery, Header: http.Header{"X-Any": {""}}}).Result)
+}
+
+func TestQueryTags(t *testing.T) {
+	rules := `
+  - name: drilldown
+    action: allow
+    when: [{source: query_tag, name: source, values: [grafana-lokiexplore-app]}]
+  - name: feat
+    action: block
+    enforcement: enforce
+    reason: x
+    when: [{source: query_tag, name: FEATURE}]
+` + emptySel
+	e := engine(t, "", rules)
+	ev := func(tag, q string) Decision {
+		h := http.Header{}
+		if tag != "" {
+			h.Set("X-Query-Tags", tag)
+		}
+		return e.Evaluate(Request{Pattern: EndpointQuery, Queries: []string{q}, Header: h})
+	}
+	d := ev("Source=grafana-lokiexplore-app,Feature=x", `{}`)
+	require.Equal(t, ResultPass, d.Result, "allow fires first")
+	require.Equal(t, "drilldown", d.FiredRules[0].Name)
+	d = ev("other=1, Feature = x", `{a="b"}`)
+	require.Equal(t, "feat", d.Violations[0].Rule)
+	require.Equal(t, ResultReject, ev("garbage,Source=nope", `{}`).Result)
+	require.Equal(t, ResultReject, ev("", `{}`).Result)
+}
+
+func TestEndpointScoping(t *testing.T) {
+	e := engine(t, "", emptySel)
+	for _, p := range DefaultEndpoints {
+		require.Equal(t, ResultReject, e.Evaluate(Request{Pattern: p, Queries: []string{`{}`}}).Result, p)
+	}
+	require.Equal(t, ResultPass, e.Evaluate(Request{Pattern: EndpointLabels, Queries: []string{`{}`}}).Result)
+
+	rules := `
+  - {name: vol, action: block, enforcement: enforce, reason: r, endpoints: ["/loki/api/v1/index/volume"], when: [{empty_selector: true}]}
+`
+	e = engine(t, "", rules)
+	require.Equal(t, ResultReject, e.Evaluate(Request{Pattern: EndpointIndexVolume, Queries: []string{`{}`}}).Result)
+	require.Equal(t, ResultPass, e.Evaluate(qr(`{}`)).Result)
+}
+
+func TestMissingQueryParam(t *testing.T) {
+	e := engine(t, "", emptySel)
+	require.Equal(t, ResultPass, e.Evaluate(Request{Pattern: EndpointQuery}).Result)
+}
+
+func TestParseError(t *testing.T) {
+	for _, tc := range []struct {
+		mode string
+		want Result
+	}{{"allow", ResultParseError}, {"block", ResultReject}} {
+		d := engine(t, "on_parse_error: "+tc.mode, emptySel).Evaluate(qr(`{a=`))
+		require.Equal(t, tc.want, d.Result, tc.mode)
+		require.Error(t, d.ParseErr)
+		if tc.want == ResultReject {
+			require.Contains(t, d.Message(), "cannot parse query")
+			require.Contains(t, d.Message(), d.ParseErr.Error())
+		}
+	}
+}
+
+func TestUnrouted(t *testing.T) {
+	d := engine(t, "unrouted_paths: allow", emptySel).Evaluate(Request{Pattern: "/", Path: "/prometheus/api/v1/query"})
+	require.Equal(t, ResultUnrouted, d.Result)
+
+	e := engine(t, "unrouted_paths: block", emptySel)
+	d = e.Evaluate(Request{Pattern: "/", Path: "/prometheus/api/v1/query"})
+	require.Equal(t, ResultReject, d.Result)
+	require.Contains(t, d.Message(), "/prometheus/api/v1/query")
+	d = e.Evaluate(Request{Pattern: "/"})
+	require.Equal(t, ResultReject, d.Result)
+}
+
+func TestDefaultAction(t *testing.T) {
+	e := engine(t, "default_action: block\ndefault_reason: nothing matched", reqNS)
+	d := e.Evaluate(qr(`{app="x"}`))
+	require.Equal(t, ResultReject, d.Result)
+	require.Equal(t, "query rejected by lokxy policy:\n- nothing matched", d.Message())
+
+	// a matching rule (even one that passes) suppresses the default
+	require.Equal(t, ResultPass, e.Evaluate(qr(`{service="payments", namespace="p"}`)).Result)
+
+	// default reason fallback
+	d = engine(t, "default_action: block", "").Evaluate(qr(`{a="b"}`))
+	require.Contains(t, d.Message(), DefaultReason)
+}
+
+func TestMessagesContainRuleAndDocs(t *testing.T) {
+	e := engine(t, "", reqNS+emptySel)
+	d := e.Evaluate(qr(`{service="payments"}`, `{}`))
+	require.Equal(t, ResultReject, d.Result)
+	msg := d.Message()
+	for _, s := range []string{"require-ns", "https://docs.example/ns", "no-empty", "https://docs.example/empty", "(missing: namespace)", "too broad"} {
+		require.Contains(t, msg, s)
+	}
+	require.Len(t, d.FiredRules, 2)
+	require.Equal(t, OutcomeViolation, d.FiredRules[0].Outcome)
+}
+
+func TestFiredRuleAllowedOutcome(t *testing.T) {
+	d := engine(t, "", reqNS).Evaluate(qr(`{service="payments", namespace="p"}`))
+	require.Equal(t, []FiredRule{{Name: "require-ns", Action: ActionRequireMatcher, Enforcement: EnforcementEnforce, Outcome: OutcomeAllowed}}, d.FiredRules)
+}
+
+func TestWriteError(t *testing.T) {
+	d := engine(t, "", emptySel).Evaluate(qr(`{}`))
+	w := httptest.NewRecorder()
+	WriteError(w, http.StatusBadRequest, d)
+	require.Equal(t, http.StatusBadRequest, w.Code)
+	require.Equal(t, "application/json", w.Header().Get("Content-Type"))
+	var body map[string]string
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+	require.Equal(t, "error", body["status"])
+	require.Equal(t, d.Message(), body["error"])
+}
+
+func TestCompileInvalid(t *testing.T) {
+	_, err := Compile(Config{Rules: []Rule{{Name: "a", Action: "nope"}}})
+	require.Error(t, err)
+}
+
+func TestCompileDoesNotMutateInput(t *testing.T) {
+	c := parseCfg(t, "rules:"+reqNS)
+	_, err := Compile(c)
+	require.NoError(t, err)
+	require.Empty(t, c.Rules[0].When[0].Source)
+	require.Empty(t, c.Rules[0].Require[0].Types)
+	require.Empty(t, c.Rules[0].Endpoints)
+}
+
+func TestConcurrentEvaluate(t *testing.T) {
+	e := engine(t, "", reqNS+emptySel)
+	done := make(chan struct{})
+	for range 8 {
+		go func() {
+			defer func() { done <- struct{}{} }()
+			for range 100 {
+				e.Evaluate(qr(`{service="payments"}`, `{}`))
+			}
+		}()
+	}
+	for range 8 {
+		<-done
+	}
+}
