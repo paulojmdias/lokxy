@@ -447,12 +447,12 @@ func TestVolumeHandlersApplyLimit(t *testing.T) {
 			want: `[{"metric":{"app":"b"},"value":[1,"80"],"values":null},{"metric":{"app":"c"},"value":[1,"60"],"values":null}]`,
 		},
 		{
-			// Three volumes remain because each step has its own top two. d is never in it.
+			// Three volumes remain because each step has its own top two. b and c tie on step 1, and b wins by name.
 			name:    "volume_range limits each step",
 			handler: HandleLokiVolumeRange,
 			responses: []string{
 				`{"data":{"resultType":"matrix","result":[{"metric":{"app":"a"},"values":[[1,"50"],[2,"1"]]},{"metric":{"app":"b"},"values":[[1,"40"],[2,"40"]]}]}}`,
-				`{"data":{"resultType":"matrix","result":[{"metric":{"app":"c"},"values":[[1,"5"],[2,"60"]]},{"metric":{"app":"d"},"values":[[1,"5"],[2,"5"]]}]}}`,
+				`{"data":{"resultType":"matrix","result":[{"metric":{"app":"c"},"values":[[1,"40"],[2,"60"]]},{"metric":{"app":"d"},"values":[[1,"5"],[2,"5"]]}]}}`,
 			},
 			want: `[{"metric":{"app":"c"},"value":null,"values":[[2,"60"]]},{"metric":{"app":"a"},"value":null,"values":[[1,"50"]]},{"metric":{"app":"b"},"value":null,"values":[[1,"40"],[2,"40"]]}]`,
 		},
