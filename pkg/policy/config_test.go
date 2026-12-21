@@ -184,6 +184,45 @@ func TestUnknownKeysRejected(t *testing.T) {
 	require.Error(t, yaml.Unmarshal([]byte("rules: [1]\n"), &c))
 }
 
+func TestEmptyMatchKeysRejected(t *testing.T) {
+	for name, cond := range map[string]string{
+		"empty values":  "{source: header, name: X-U, values: []}",
+		"null values":   "{source: header, name: X-U, values: }",
+		"null value":    "{source: query_tag, name: src, value: }",
+		"empty regex":   "{source: header, name: X-U, regex: ''}",
+		"null regex":    "{source: header, name: X-U, regex: }",
+		"empty in rule": "{name: x, values: []}",
+	} {
+		t.Run(name, func(t *testing.T) {
+			var c Config
+			err := yaml.Unmarshal([]byte("rules:\n  - {name: a, action: allow, when: ["+cond+"]}\n"), &c)
+			require.ErrorContains(t, err, "present but empty")
+		})
+	}
+
+	// omitted stays a presence check, an explicit empty string value stays a literal
+	var c Config
+	require.NoError(t, yaml.Unmarshal([]byte("rules:\n  - {name: a, action: block, reason: r, when: [{source: header, name: X-U}]}\n"), &c))
+	require.NoError(t, c.Validate())
+	require.NoError(t, yaml.Unmarshal([]byte("rules:\n  - {name: b, action: allow, when: [{source: header, name: X-U, value: ''}]}\n"), &c))
+	require.Equal(t, []string{""}, c.Rules[0].When[0].Values)
+}
+
+func TestAllowAbsentNeedsCompanion(t *testing.T) {
+	c := parseCfg(t, "rules:\n  - {name: a, action: allow, when: [{name: team, absent: true}]}\n")
+	require.ErrorContains(t, c.Validate(), "absent needs another query condition with values")
+
+	c = parseCfg(t, "rules:\n  - {name: a, action: allow, when: [{name: team, absent: true}, {source: header, name: X, values: [y]}]}\n")
+	require.ErrorContains(t, c.Validate(), "absent needs", "a header condition is not a query narrowing")
+
+	c = parseCfg(t, "rules:\n  - {name: a, action: allow, when: [{name: team, absent: true}, {name: service, values: [payments]}]}\n")
+	require.NoError(t, c.Validate())
+
+	// block and require rules may use absent alone
+	c = parseCfg(t, "rules:\n  - {name: a, action: block, reason: r, when: [{name: team, absent: true}]}\n")
+	require.NoError(t, c.Validate())
+}
+
 func TestValidErrorNamesRule(t *testing.T) {
 	c := parseCfg(t, "rules:\n  - {name: ok, action: allow}\n  - {name: bad, action: nope}\n")
 	require.ErrorContains(t, c.Validate(), `rule[1] "bad"`)

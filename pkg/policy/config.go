@@ -82,7 +82,11 @@ type Condition struct {
 
 // UnmarshalYAML accepts `value: x` as shorthand for `values: [x]`.
 func (c *Condition) UnmarshalYAML(unmarshal func(any) error) error {
-	if err := checkKeys(unmarshal, Condition{}, "value"); err != nil {
+	raw, err := checkKeys(unmarshal, Condition{}, "value")
+	if err != nil {
+		return err
+	}
+	if err := rejectEmptyMatchKeys(raw); err != nil {
 		return err
 	}
 	type plain Condition // drops the method set to avoid recursion
@@ -103,11 +107,27 @@ func (c *Condition) UnmarshalYAML(unmarshal func(any) error) error {
 	return nil
 }
 
+// rejectEmptyMatchKeys fails when values, value or regex is present but empty.
+// Omitted, they mean "any value" (a presence check); an empty list or null would
+// silently become that, and on an allow rule exempt everyone sending the header.
+func rejectEmptyMatchKeys(raw map[string]any) error {
+	for _, k := range []string{"values", "value", "regex"} {
+		v, ok := raw[k]
+		if !ok {
+			continue
+		}
+		if list, isList := v.([]any); v == nil || (isList && len(list) == 0) || (k == "regex" && v == "") {
+			return fmt.Errorf("%s is present but empty: omit it to match any value", k)
+		}
+	}
+	return nil
+}
+
 // UnmarshalYAML rejects unknown keys, so a misspelled `when` cannot turn an
 // allow rule into allow-everything under a non-strict YAML loader.
 func (c *Config) UnmarshalYAML(unmarshal func(any) error) error {
 	type plain Config
-	if err := checkKeys(unmarshal, Config{}); err != nil {
+	if _, err := checkKeys(unmarshal, Config{}); err != nil {
 		return err
 	}
 	return unmarshal((*plain)(c))
@@ -116,7 +136,7 @@ func (c *Config) UnmarshalYAML(unmarshal func(any) error) error {
 // UnmarshalYAML rejects unknown keys.
 func (r *Rule) UnmarshalYAML(unmarshal func(any) error) error {
 	type plain Rule
-	if err := checkKeys(unmarshal, Rule{}); err != nil {
+	if _, err := checkKeys(unmarshal, Rule{}); err != nil {
 		return err
 	}
 	return unmarshal((*plain)(r))
@@ -125,7 +145,7 @@ func (r *Rule) UnmarshalYAML(unmarshal func(any) error) error {
 // UnmarshalYAML rejects unknown keys.
 func (q *Requirement) UnmarshalYAML(unmarshal func(any) error) error {
 	type plain Requirement
-	if err := checkKeys(unmarshal, Requirement{}); err != nil {
+	if _, err := checkKeys(unmarshal, Requirement{}); err != nil {
 		return err
 	}
 	return unmarshal((*plain)(q))
@@ -134,18 +154,18 @@ func (q *Requirement) UnmarshalYAML(unmarshal func(any) error) error {
 // UnmarshalYAML rejects unknown keys.
 func (i *Injection) UnmarshalYAML(unmarshal func(any) error) error {
 	type plain Injection
-	if err := checkKeys(unmarshal, Injection{}); err != nil {
+	if _, err := checkKeys(unmarshal, Injection{}); err != nil {
 		return err
 	}
 	return unmarshal((*plain)(i))
 }
 
 // checkKeys fails if the YAML mapping has a key that is not a yaml tag of v's
-// type (or in extra).
-func checkKeys(unmarshal func(any) error, v any, extra ...string) error {
+// type (or in extra). It returns the decoded mapping.
+func checkKeys(unmarshal func(any) error, v any, extra ...string) (map[string]any, error) {
 	var raw map[string]any
 	if err := unmarshal(&raw); err != nil {
-		return err
+		return nil, err
 	}
 	t := reflect.TypeOf(v)
 	known := slices.Clone(extra)
@@ -161,11 +181,11 @@ func checkKeys(unmarshal func(any) error, v any, extra ...string) error {
 		}
 	}
 	if len(unknown) == 0 {
-		return nil
+		return raw, nil
 	}
 	slices.Sort(unknown)
 	slices.Sort(known)
-	return fmt.Errorf("unknown key %q in %s (known: %s)", unknown[0], t.Name(), strings.Join(known, ", "))
+	return nil, fmt.Errorf("unknown key %q in %s (known: %s)", unknown[0], t.Name(), strings.Join(known, ", "))
 }
 
 // Requirement is one entry of a require_matcher rule's require list.
@@ -287,6 +307,10 @@ func (r *Rule) validate() error {
 				j, r.When[j].Name, r.When[j].Name)
 		}
 	}
+	if r.Action == ActionAllow && hasAbsent(r.When) && !hasQueryValues(r.When) {
+		return errors.New("an allow rule using absent needs another query condition with values: " +
+			"absent alone also fires on {} and {app=~\".+\"} and would skip every later rule")
+	}
 
 	if r.Action == ActionRequireMatcher {
 		if len(r.Require) == 0 {
@@ -349,6 +373,14 @@ func (c *Condition) validate() error {
 // also fire on broader selectors and would skip every later rule.
 func (c *Condition) allowSafe() bool {
 	return c.EmptySelector || c.Absent || len(c.Values) > 0
+}
+
+func hasAbsent(when []Condition) bool {
+	return slices.ContainsFunc(when, func(c Condition) bool { return c.Source == SourceQuery && c.Absent })
+}
+
+func hasQueryValues(when []Condition) bool {
+	return slices.ContainsFunc(when, func(c Condition) bool { return c.Source == SourceQuery && len(c.Values) > 0 })
 }
 
 func checkTypes(types []string) error {

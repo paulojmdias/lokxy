@@ -361,7 +361,7 @@ defaults to the endpoints that return log content or run arbitrary queries:
 | `/loki/api/v1/index/volume` | `query` | no |
 | `/loki/api/v1/index/volume_range` | `query` | no |
 | `/loki/api/v1/patterns` | `query` | no |
-| `/loki/api/v1/detected_labels` | `query` | no |
+| `/loki/api/v1/detected_labels` | `query` (optional) | no |
 | `/loki/api/v1/detected_fields` | `query` | no |
 | `/loki/api/v1/detected_field/{name}/values` | `query` | no |
 | `/loki/api/v1/labels` | `query` (optional) | no |
@@ -376,8 +376,8 @@ counts will not match the logs it then shows. Inject rules should usually list t
 metadata endpoints too.
 
 When an endpoint's query parameter is missing (for example `/labels` without `query`),
-query conditions do not match. The exceptions are `/series`, `/labels` and
-`/label/{name}/values`: Loki reads a call with no `match` or `query` as every stream, so
+query conditions do not match. The exceptions are `/series`, `/labels`,
+`/label/{name}/values` and `/detected_labels`: Loki reads a call with no `match` or `query` as every stream, so
 Lokxy evaluates it as `{}` and `empty_selector` or a requirement fires. Header and query-tag
 conditions still apply either way.
 
@@ -398,7 +398,10 @@ model, such as `/prometheus/api/v1/*` or future Loki APIs. The top-level
 
 ### Parse errors
 
-A query that Lokxy cannot parse is handled by `on_parse_error`:
+A query that Lokxy cannot parse is handled by `on_parse_error`. Lokxy parses a query only
+when it is needed: an applicable rule has a query condition or is a `require_matcher`, or
+`on_parse_error` is `block`. A request whose endpoint no rule reads is forwarded without
+parsing, because parsing dominates the cost of an evaluation.
 
 - `allow` (default): forward, log a warning, count it in metrics. Lokxy's vendored parser
   can be older than the backends' Loki, and a guardrail must not break valid queries that
@@ -550,7 +553,13 @@ snapshot stays active. Checks:
 - `values` and `regex` are not both set; `empty_selector` is not combined with other
   query fields; `types`, `absent` and `empty_selector` are only used with `source: query`.
 - Query conditions of `allow` rules use `values`, `absent` or `empty_selector`; `regex` or a
-  bare `name` would also match broader selectors and skip every later rule.
+  bare `name` would also match broader selectors and skip every later rule. `absent` in an
+  `allow` rule needs another query condition with `values`, since `absent` alone also fires
+  on `{}` and `{app=~".+"}`.
+- `values`, `value` and `regex` are either omitted (any value: a presence check for headers
+  and tags) or non-empty. An explicit empty list, null or empty `regex` is rejected, because
+  it would silently become a presence check and, on an `allow` rule, exempt everyone sending
+  the header.
 - `require` is set only, and always, on `require_matcher`; `inject` likewise for
   `inject_matcher`.
 - `endpoints` only contains known route patterns.

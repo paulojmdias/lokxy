@@ -138,6 +138,10 @@ type Engine struct {
 	cfg    Config
 	rules  []compiledRule
 	hasTag bool
+	// defaults snapshots DefaultEndpoints so later changes to the exported slice cannot affect a compiled engine.
+	defaults []string
+	// needsQuery marks the endpoints where some rule reads the parsed query.
+	needsQuery map[string]bool
 }
 
 // Compile validates cfg and compiles every regex and condition once.
@@ -161,7 +165,12 @@ func Compile(cfg Config) (*Engine, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
-	e := &Engine{cfg: cfg, rules: make([]compiledRule, 0, len(cfg.Rules))}
+	e := &Engine{
+		cfg:        cfg,
+		rules:      make([]compiledRule, 0, len(cfg.Rules)),
+		defaults:   slices.Clone(DefaultEndpoints),
+		needsQuery: map[string]bool{},
+	}
 	for _, r := range cfg.Rules {
 		cr := compiledRule{Rule: r}
 		for _, c := range r.When {
@@ -181,6 +190,11 @@ func Compile(cfg Config) (*Engine, error) {
 			}
 			cr.when = append(cr.when, cc)
 		}
+		if cr.hasQuery || r.Action == ActionRequireMatcher {
+			for _, ep := range r.Endpoints {
+				e.needsQuery[ep] = true
+			}
+		}
 		e.rules = append(e.rules, cr)
 	}
 	return e, nil
@@ -199,9 +213,15 @@ func (e *Engine) Evaluate(req Request) Decision {
 		return Decision{Result: ResultUnrouted}
 	}
 
+	// Parsing dominates the cost of an evaluation, so only parse when a rule reads the
+	// query here or a parse error must be rejected.
+	queries := req.Queries
+	if e.cfg.OnParseError != ModeBlock && !e.needsQuery[req.Pattern] {
+		queries = nil
+	}
 	var groups []group
 	var parseErr error
-	for _, q := range req.Queries {
+	for _, q := range queries {
 		g, err := parseGroups(q)
 		if err != nil {
 			// No groups: query conditions cannot match, header and query_tag rules still run.
@@ -268,7 +288,7 @@ rules:
 	}
 
 	// default_action only covers the default endpoint set so metadata endpoints (Drilldown) keep working.
-	if parseErr == nil && !accepted && e.cfg.DefaultAction == ModeBlock && slices.Contains(DefaultEndpoints, req.Pattern) {
+	if parseErr == nil && !accepted && e.cfg.DefaultAction == ModeBlock && slices.Contains(e.defaults, req.Pattern) {
 		d.Violations = append(d.Violations, Violation{Enforcement: EnforcementEnforce, Reason: e.cfg.DefaultReason})
 	}
 

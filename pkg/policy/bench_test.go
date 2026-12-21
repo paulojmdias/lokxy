@@ -40,6 +40,16 @@ func BenchmarkEvaluate(b *testing.B) {
 		Queries: []string{`sum by (level) (rate({service="svc-3", namespace="prod"} |= "error" [5m]))`},
 		Header:  http.Header{"X-Forwarded-User": {"alice"}},
 	}
+	// no rule covers the endpoint, so the query is not parsed
+	b.Run("uncovered-endpoint", func(b *testing.B) {
+		e := benchEngine(b, 10)
+		r := req
+		r.Pattern = EndpointLabels
+		b.ReportAllocs()
+		for b.Loop() {
+			e.Evaluate(r)
+		}
+	})
 	for _, n := range []int{10, 50} {
 		b.Run(fmt.Sprintf("rules=%d", n), func(b *testing.B) {
 			e := benchEngine(b, n)

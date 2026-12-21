@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -599,6 +600,43 @@ rules:
 
 	require.Equal(t, ResultReject, e.Evaluate(qr(`{service="payments"}`)).Result)
 	require.Equal(t, ResultPass, e.Evaluate(Request{Pattern: EndpointLabels, Queries: []string{`{service="payments"}`}}).Result)
+}
+
+func TestQueryParsedOnlyWhenNeeded(t *testing.T) {
+	hdr := `
+  - {name: hdr, action: block, enforcement: enforce, reason: nope, when: [{source: header, name: X-Bad}]}
+`
+	bad := qr(`{a=`)
+
+	// a header-only rule never reads the query, so it is not parsed
+	d := engine(t, "", hdr).Evaluate(bad)
+	require.Equal(t, ResultPass, d.Result)
+	require.NoError(t, d.ParseErr)
+
+	// on_parse_error: block always parses
+	d = engine(t, "on_parse_error: block", hdr).Evaluate(bad)
+	require.Equal(t, ResultReject, d.Result)
+	require.Error(t, d.ParseErr)
+
+	// a query rule on another endpoint does not make this one parse
+	other := `
+  - {name: lab, action: block, enforcement: enforce, reason: r, endpoints: ["/loki/api/v1/labels"], when: [{empty_selector: true}]}
+`
+	e := engine(t, "", other)
+	require.NoError(t, e.Evaluate(bad).ParseErr)
+	require.Error(t, e.Evaluate(Request{Pattern: EndpointLabels, Queries: []string{`{a=`}}).ParseErr)
+
+	// require_matcher and query conditions parse
+	d = engine(t, "", reqNS).Evaluate(bad)
+	require.Equal(t, ResultParseError, d.Result)
+}
+
+func TestEngineSnapshotsDefaultEndpoints(t *testing.T) {
+	e := engine(t, "default_action: block", "")
+	saved := slices.Clone(DefaultEndpoints)
+	t.Cleanup(func() { copy(DefaultEndpoints, saved) })
+	DefaultEndpoints[1] = "/changed"
+	require.Equal(t, ResultReject, e.Evaluate(qr(`{a="b"}`)).Result, "query_range is still in the compiled default set")
 }
 
 func TestUnrouted(t *testing.T) {
