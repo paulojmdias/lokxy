@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -11,8 +12,12 @@ import (
 	"github.com/go-kit/log"
 	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
 	cfg "github.com/paulojmdias/lokxy/pkg/config"
+	"github.com/paulojmdias/lokxy/pkg/o11y/metrics"
 )
 
 func TestCreateWebSocketDialer_WithoutTLS(t *testing.T) {
@@ -362,50 +367,38 @@ func TestHandleTailWebSocket_ContextCancellation(t *testing.T) {
 	HandleTailWebSocket(ctx, w, req, config, logger)
 }
 
-func TestHandleTailWebSocket_ClientDisconnectClosesBackends(t *testing.T) {
-	for name, backend := range map[string]func(*websocket.Conn){
-		"idle backend": func(conn *websocket.Conn) {
-			_, _, _ = conn.ReadMessage() // returns when the connection is closed
-		},
-		"backend sending lines": func(conn *websocket.Conn) {
-			for conn.WriteJSON(map[string]any{"streams": []any{}}) == nil {
-				time.Sleep(time.Millisecond)
-			}
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			connected := make(chan struct{})
-			backendClosed := make(chan struct{})
-			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				conn, err := upgrader.Upgrade(w, r, nil)
-				if err != nil {
-					return
-				}
-				defer conn.Close()
-				close(connected)
-				backend(conn)
-				close(backendClosed)
-			}))
-			defer upstream.Close()
+var metricReader = sdkmetric.NewManualReader()
 
-			handlerDone := make(chan struct{})
-			config := &cfg.Config{ServerGroups: []cfg.ServerGroup{{Name: "test-backend", URL: upstream.URL}}}
-			proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				defer close(handlerDone)
-				HandleTailWebSocket(r.Context(), w, r, config, log.NewNopLogger())
-			}))
-			defer proxy.Close()
-
-			client, resp, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(proxy.URL, "http"), nil)
-			require.NoError(t, err)
-			resp.Body.Close()
-
-			waitClosed(t, connected, "backend was not connected")
-			require.NoError(t, client.Close())
-			waitClosed(t, backendClosed, "backend connection was not closed")
-			waitClosed(t, handlerDone, "handler did not return")
-		})
+// TestMain sets up the metrics once: doing it in a test would race with
+// handlers that earlier tests left running.
+func TestMain(m *testing.M) {
+	otel.SetMeterProvider(sdkmetric.NewMeterProvider(sdkmetric.WithReader(metricReader)))
+	if err := metrics.Reinitialize(); err != nil {
+		panic(err)
 	}
+	os.Exit(m.Run())
+}
+
+// startTail runs the tail handler in front of one backend and connects a
+// client to it. The returned channel is closed when the handler returns.
+func startTail(t *testing.T, backend http.HandlerFunc) (*websocket.Conn, <-chan struct{}) {
+	t.Helper()
+	upstream := httptest.NewServer(backend)
+	t.Cleanup(upstream.Close)
+
+	done := make(chan struct{})
+	config := &cfg.Config{ServerGroups: []cfg.ServerGroup{{Name: "disconnect-backend", URL: upstream.URL}}}
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer close(done)
+		HandleTailWebSocket(r.Context(), w, r, config, log.NewNopLogger())
+	}))
+	t.Cleanup(proxy.Close)
+
+	client, resp, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(proxy.URL, "http"), nil)
+	require.NoError(t, err)
+	resp.Body.Close()
+	t.Cleanup(func() { client.Close() })
+	return client, done
 }
 
 func waitClosed(t *testing.T, ch <-chan struct{}, msg string) {
@@ -415,4 +408,95 @@ func waitClosed(t *testing.T, ch <-chan struct{}, msg string) {
 	case <-time.After(5 * time.Second):
 		require.Fail(t, msg)
 	}
+}
+
+func TestHandleTailWebSocket_ClientDisconnect(t *testing.T) {
+	t.Run("while the backend is connecting", func(t *testing.T) {
+		connecting, aborted := make(chan struct{}), make(chan struct{})
+		client, done := startTail(t, func(_ http.ResponseWriter, r *http.Request) {
+			close(connecting)
+			<-r.Context().Done() // never answers the handshake
+			close(aborted)
+		})
+		waitClosed(t, connecting, "backend was not contacted")
+		require.NoError(t, client.Close())
+		waitClosed(t, aborted, "connection attempt was not aborted")
+		waitClosed(t, done, "handler did not return")
+	})
+
+	t.Run("while the backend is idle", func(t *testing.T) {
+		closeErr := make(chan error, 1)
+		client, done := startTail(t, func(w http.ResponseWriter, r *http.Request) {
+			conn, err := upgrader.Upgrade(w, r, nil)
+			if err != nil {
+				return
+			}
+			defer conn.Close()
+			_ = conn.WriteJSON(map[string]any{"streams": []any{}})
+			_, _, err = conn.ReadMessage()
+			closeErr <- err
+		})
+		_, _, err := client.ReadMessage() // the tail is established
+		require.NoError(t, err)
+		require.NoError(t, client.Close())
+		waitClosed(t, done, "handler did not return")
+		require.True(t, websocket.IsCloseError(<-closeErr, websocket.CloseNormalClosure), "backend did not get a normal close")
+	})
+
+	t.Run("while lines are flowing", func(t *testing.T) {
+		closed := make(chan struct{})
+		client, done := startTail(t, func(w http.ResponseWriter, r *http.Request) {
+			defer close(closed)
+			conn, err := upgrader.Upgrade(w, r, nil)
+			if err != nil {
+				return
+			}
+			defer conn.Close()
+			for conn.WriteJSON(map[string]any{"streams": []any{}}) == nil {
+				time.Sleep(time.Millisecond)
+			}
+		})
+		_, _, err := client.ReadMessage()
+		require.NoError(t, err)
+		require.NoError(t, client.Close())
+		waitClosed(t, closed, "backend connection was not closed")
+		waitClosed(t, done, "handler did not return")
+	})
+
+	var rm metricdata.ResourceMetrics
+	require.NoError(t, metricReader.Collect(context.Background(), &rm))
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			if m.Name != "lokxy_request_failures_total" {
+				continue
+			}
+			// Handlers left over from other tests may still report their own backends.
+			for _, dp := range m.Data.(metricdata.Sum[int64]).DataPoints {
+				backend, _ := dp.Attributes.Value("server_group")
+				require.NotEqual(t, "disconnect-backend", backend.AsString(), "disconnect was counted as a backend failure")
+			}
+		}
+	}
+}
+
+func TestHandleTailWebSocket_StalledClient(t *testing.T) {
+	timeout := clientWriteTimeout
+	clientWriteTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { clientWriteTimeout = timeout })
+
+	// The client never reads, so the buffers between it and lokxy fill up.
+	_, done := startTail(t, func(w http.ResponseWriter, r *http.Request) {
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		line := map[string]string{"line": strings.Repeat("x", 1<<20)}
+		for {
+			if conn.WriteJSON(line) != nil {
+				return
+			}
+		}
+	})
+	waitClosed(t, done, "handler did not return")
 }

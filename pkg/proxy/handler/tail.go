@@ -5,11 +5,14 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/go-kit/log"
 	"github.com/go-kit/log/level"
@@ -31,6 +34,10 @@ var upgrader = websocket.Upgrader{
 		return true // Allow all origins
 	},
 }
+
+// clientWriteTimeout is how long a tail client may take to accept a message
+// before it is disconnected.
+var clientWriteTimeout = 10 * time.Second
 
 // createWebSocketDialer creates a WebSocket dialer with the appropriate TLS configuration
 func createWebSocketDialer(instance cfg.ServerGroup, logger log.Logger) (*websocket.Dialer, error) {
@@ -96,8 +103,8 @@ func HandleTailWebSocket(ctx context.Context, w http.ResponseWriter, r *http.Req
 
 	// Tail clients send no data, but only reading reveals that they disconnected.
 	go func() {
-		defer cancel()
 		defer clientConn.Close() // unblocks a pending write
+		defer cancel()
 		for {
 			if _, _, err := clientConn.NextReader(); err != nil {
 				return
@@ -172,7 +179,18 @@ func HandleTailWebSocket(ctx context.Context, w http.ResponseWriter, r *http.Req
 
 			traces.InjectTraceToHTTPRequest(upstreamCtx, &http.Request{Header: headers})
 
+			// The dialer ignores cancellation while it waits for the handshake
+			// response, so close the connection under it.
+			stopAbort := func() bool { return true }
+			dialer.NetDialContext = func(dialCtx context.Context, network, addr string) (net.Conn, error) {
+				conn, err := (&net.Dialer{}).DialContext(dialCtx, network, addr)
+				if err == nil {
+					stopAbort = context.AfterFunc(ctx, func() { conn.Close() })
+				}
+				return conn, err
+			}
 			backendConn, resp, err := dialer.DialContext(ctx, targetURL, headers)
+			stopAbort()
 			if err != nil {
 				if ctx.Err() != nil {
 					return // the client left while connecting
@@ -200,9 +218,15 @@ func HandleTailWebSocket(ctx context.Context, w http.ResponseWriter, r *http.Req
 				}
 				return
 			}
-			defer backendConn.Close()
+			closeBackend := func() {
+				// Loki logs an error for tails that end without a close frame.
+				_ = backendConn.WriteControl(websocket.CloseMessage,
+					websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""), time.Now().Add(time.Second))
+				backendConn.Close()
+			}
+			defer closeBackend()
 			// Unblocks ReadMessage below when the client leaves.
-			defer context.AfterFunc(ctx, func() { backendConn.Close() })()
+			defer context.AfterFunc(ctx, closeBackend)()
 
 			backendMutex.Lock()
 			connectedBackend++
@@ -275,10 +299,14 @@ func HandleTailWebSocket(ctx context.Context, w http.ResponseWriter, r *http.Req
 		defer forwardSpan.End()
 
 		for response := range mergedResponses {
+			_ = clientConn.SetWriteDeadline(time.Now().Add(clientWriteTimeout))
 			if err := clientConn.WriteJSON(response); err != nil {
-				forwardSpan.RecordError(err)
-				forwardSpan.SetStatus(codes.Error, "Error writing to client WebSocket")
-				level.Error(logger).Log("msg", "Error writing to client WebSocket", "err", err)
+				// A client that left is not an error. ErrCloseSent means it closed the tail just now.
+				if ctx.Err() == nil && !errors.Is(err, websocket.ErrCloseSent) {
+					forwardSpan.RecordError(err)
+					forwardSpan.SetStatus(codes.Error, "Error writing to client WebSocket")
+					level.Error(logger).Log("msg", "Error writing to client WebSocket", "err", err)
+				}
 				forwardSpan.SetAttributes(attribute.Int("client.messages_forwarded", forwardedMessages))
 				cancel()
 				return
