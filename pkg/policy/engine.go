@@ -124,6 +124,8 @@ type compiledCond struct {
 	header string // canonical header name
 	tag    string // lower-cased tag key
 	re     *regexp.Regexp
+	// contained (allow rules with values): the selector must stay within Values, not just overlap.
+	contained bool
 }
 
 type compiledRule struct {
@@ -154,6 +156,7 @@ func Compile(cfg Config) (*Engine, error) {
 		cr := compiledRule{Rule: r}
 		for _, c := range r.When {
 			cc := compiledCond{Condition: c}
+			cc.contained = r.Action == ActionAllow && c.Source == SourceQuery && len(c.Values) > 0
 			if c.Regex != "" {
 				cc.re = regexp.MustCompile("^(?:" + c.Regex + ")$") // validated above
 			}
@@ -217,6 +220,9 @@ rules:
 		r := &e.rules[i]
 		if !slices.Contains(r.Endpoints, req.Pattern) {
 			continue
+		}
+		if parseErr != nil && r.Action == ActionRequireMatcher {
+			continue // no selector was checked, so there is nothing to record
 		}
 		var matchedGroups []group
 		if !r.matches(req.Header, tags, groups, &matchedGroups) {
@@ -342,24 +348,59 @@ func (c *compiledCond) matchGroup(g group) bool {
 	if c.Absent {
 		return slices.IndexFunc(g, func(m *labels.Matcher) bool { return m.Name == c.Name }) < 0
 	}
+	if c.contained {
+		return slices.ContainsFunc(g, c.within)
+	}
+	if len(c.Values) > 0 {
+		return slices.ContainsFunc(c.Values, func(v string) bool { return c.allAccept(g, v) })
+	}
 	for _, m := range g {
-		if m.Name != c.Name || (len(c.Types) > 0 && !slices.Contains(c.Types, m.Type.String())) {
-			continue
-		}
-		switch {
-		case len(c.Values) > 0:
-			if slices.ContainsFunc(c.Values, m.Matches) {
-				return true
-			}
-		case c.re != nil:
-			if c.re.MatchString(m.Value) {
-				return true
-			}
-		default:
+		if c.applies(m) && (c.re == nil || c.re.MatchString(m.Value)) {
 			return true
 		}
 	}
 	return false
+}
+
+// applies reports whether m is a matcher this condition looks at.
+func (c *compiledCond) applies(m *labels.Matcher) bool {
+	return m.Name == c.Name && (len(c.Types) == 0 || slices.Contains(c.Types, m.Type.String()))
+}
+
+// within reports whether m can only select listed values: = with a listed
+// value, or =~ made only of listed literals (a|b). Anything else may select more.
+func (c *compiledCond) within(m *labels.Matcher) bool {
+	if !c.applies(m) {
+		return false
+	}
+	switch m.Type {
+	case labels.MatchEqual:
+		return slices.Contains(c.Values, m.Value)
+	case labels.MatchRegexp:
+		for part := range strings.SplitSeq(m.Value, "|") {
+			if regexp.QuoteMeta(part) != part || !slices.Contains(c.Values, part) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// allAccept reports whether the group selects value v: it has at least one
+// matcher on the label and every such matcher accepts v.
+func (c *compiledCond) allAccept(g group, v string) bool {
+	seen := false
+	for _, m := range g {
+		if !c.applies(m) {
+			continue
+		}
+		if !m.Matches(v) {
+			return false
+		}
+		seen = true
+	}
+	return seen
 }
 
 // missing returns the required labels not satisfied by every matched group,

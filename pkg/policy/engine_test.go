@@ -194,6 +194,35 @@ func TestDuplicateQueryCannotHideBroadQuery(t *testing.T) {
 	require.Equal(t, ResultReject, d.Result)
 }
 
+func TestAllowQueryConditionMustStayWithinValues(t *testing.T) {
+	rules := `
+  - name: ok-payments
+    action: allow
+    when: [{name: service, values: [payments, payments-worker]}]
+` + emptySel
+	e := engine(t, "default_action: block", rules)
+	tests := []struct {
+		q    string
+		want Result
+	}{
+		{`{service="payments"}`, ResultPass},
+		{`{service=~"payments|payments-worker"}`, ResultPass},
+		{`{service=~"payments", app="x"}`, ResultPass},
+		{`{app="x", service="payments"}`, ResultPass},
+		{`{service=~".+"}`, ResultReject},
+		{`{service=~"pay.*"}`, ResultReject},
+		{`{service=~"payments|checkout"}`, ResultReject},
+		{`{service=~"payments|"}`, ResultReject},
+		{`{service!="checkout"}`, ResultReject},
+		{`{service="checkout"}`, ResultReject},
+		{`{service=~"payments.*"}`, ResultReject},
+		{`rate({service="payments"}[5m]) / rate({service=~".+"}[5m])`, ResultReject},
+	}
+	for _, tc := range tests {
+		require.Equal(t, tc.want, e.Evaluate(qr(tc.q)).Result, tc.q)
+	}
+}
+
 func TestPerGroup(t *testing.T) {
 	e := engine(t, "", reqNS)
 	// second selector matches the rule's condition and lacks namespace
@@ -279,6 +308,9 @@ func TestValuesMatching(t *testing.T) {
 		{`{service="checkout"}`, ResultPass},
 		{`{service!~"pay.*"}`, ResultPass},
 		{`{other="payments"}`, ResultPass},
+		{`{service=~"pay.*", service!="payments"}`, ResultPass},
+		{`{service=~"pay.*", service!="checkout"}`, ResultReject},
+		{`{service=~"pay.*", service="checkout"}`, ResultPass},
 	}
 	for _, tc := range tests {
 		require.Equal(t, tc.want, e.Evaluate(qr(tc.q)).Result, tc.q)
@@ -433,6 +465,15 @@ func TestParseErrorStillRunsHeaderRules(t *testing.T) {
 	d = e.Evaluate(req("alice", ""))
 	require.Equal(t, ResultParseError, d.Result, "query rules skipped, default_action not applied")
 	require.Empty(t, d.Violations)
+}
+
+func TestParseErrorSkipsRequireWithoutQueryConditions(t *testing.T) {
+	rules := `
+  - {name: req, action: require_matcher, reason: r, require: [{name: ns}]}
+`
+	d := engine(t, "", rules).Evaluate(qr(`{a=`))
+	require.Equal(t, ResultParseError, d.Result)
+	require.Empty(t, d.FiredRules)
 }
 
 func TestUnrouted(t *testing.T) {

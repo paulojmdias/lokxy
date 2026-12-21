@@ -244,10 +244,15 @@ list must match (AND). To express OR, write several rules.
 **Query conditions.** For each matcher `m` on label `name` in a group, with a type allowed
 by `types`:
 
-- With `values`: the condition matches if `m.Matches(v)` is true for any `v`. This uses
-  Loki's own matcher semantics, including regex anchoring, so `service=~"pay.*"` matches
-  `values: ["payments"]`. Negative matchers follow the same logic: `service!="checkout"`
-  matches `values: ["payments"]`, because that query does select the payments streams.
+- With `values`: the condition matches if some `v` is accepted by **every** matcher in the
+  group on `name` (`m.Matches(v)`). This uses Loki's own matcher semantics, including regex
+  anchoring, so `service=~"pay.*"` matches `values: ["payments"]`. Negative matchers follow
+  the same logic: `service!="checkout"` matches `values: ["payments"]`, because that query
+  does select the payments streams, while `service=~"pay.*", service!="payments"` does not.
+  **`allow` rules are stricter:** overlap would let `{service=~".+"}` use an `allow` written
+  for `service: payments` and skip every later rule. For `allow`, a group matches only if it
+  has a `=` matcher on `name` with a listed value, or a `=~` matcher made only of listed
+  literals (`payments|payments-worker`).
 - With `regex`: the pattern is tested against the matcher's value string (the literal for
   `=`/`!=`, the pattern text for `=~`/`!~`).
 - With neither: any matcher on `name` matches.
