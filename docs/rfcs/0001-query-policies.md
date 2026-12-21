@@ -175,6 +175,9 @@ pooled; all of them must pass. Repeated values are evaluated once, as Loki dedup
 Rules are evaluated in a **single pass, top to bottom, in declaration order**:
 
 ```
+if the request's parse cost is over budget:   # see "Parse errors"
+  -> HTTP 400, whatever the rules and on_parse_error say
+
 violations  = []   # (rule, enforcement, message)
 injections  = []
 accepted    = false
@@ -191,8 +194,8 @@ for each rule in declaration order:
                        if none is missing and the rule matched every group: accepted = true
     inject_matcher  -> record injection (applied after evaluation)
 
-if not accepted, the query parsed and has at least one selector, the endpoint is
-in the default endpoint set, and default_action == block:
+if not accepted, the query parsed, the endpoint is in the default endpoint set,
+default_action == block, and the request is not a query without selectors (vector(1)):
   record violation(default_reason, enforce)
 
 if any violation has enforcement == enforce:
@@ -218,7 +221,8 @@ Properties:
    fired, or a satisfied `require_matcher` that matched every group. Violations, including
    `warn` ones, do not. If two `require_matcher` rules each cover a different selector of
    one query, the default still blocks it. A query with no selector (`vector(1)`) reads no
-   logs, so the default does not apply to it.
+   logs, so the default does not apply to it. A request with no query at all is still
+   default-blocked: there is nothing to evaluate, and Loki would reject it anyway.
 
 #### Alternative considered: grouped evaluation
 
@@ -428,10 +432,18 @@ by Loki, so they need no special handling.
 Loki's lexer is quadratic in one case: an identifier spelled like a function (`rate`,
 `count`, `bytes`, `ip`, ...) that is not followed by `(`, `by` or `without` makes it read
 to the end of the query, so a selector with many labels named `rate` is cubic. 2,000 of
-them (18 KB) take about 90 seconds to parse. Before parsing, Lokxy estimates that cost in
-one linear pass and treats a query over the budget (about 30 ms of lexing) as a parse
-error, so `on_parse_error` applies. Ordinary queries, even 100 KB long, cost close to
-nothing and are never affected.
+them (18 KB) take about 90 seconds to parse. Each such identifier costs about the square
+of the bytes after it, so even one is expensive in a long query: `| duration > 10s`
+followed by a 120 KB regex alternation takes Loki about 4 seconds to lex.
+
+Before parsing, Lokxy estimates that cost in one linear pass. The budget (about 300 ms of
+lexing) is per request, so the selectors of one `/series` call share it. A request over
+budget is always rejected, before any rule runs. It is not treated as a parse error:
+with `on_parse_error: allow`, that would forward it past every query rule, and every
+backend would pay the same cost. In practice, one uncalled function name fits with up to
+about 30 KB of query after it, and queries without one are never affected however long they
+are. Moving such filters to the end of the query (`|~ "long regex" | duration > 10s`)
+makes them cheap.
 
 ### Header trust
 
@@ -584,10 +596,14 @@ snapshot stays active. Checks:
 - Header conditions on `Host` or `Transfer-Encoding` are rejected: Go's HTTP server moves
   them out of the request headers, so the condition could never match.
 - Names and values that no request can carry are rejected, since the rule would silently
-  never match: a query or requirement label name that is not a LogQL identifier (a letter or
-  `_`, then letters, digits or `_`), a header name outside the HTTP token grammar, a
-  `query_tag` name containing `,` or `=` or a value containing `,` (the `X-Query-Tags`
-  separators), and header or tag values with surrounding whitespace (trimmed on the way in).
+  never match:
+  - a query or requirement label name that Loki's parser does not accept in a selector
+    (`{name=""}`): anything but a letter or `_` followed by letters, digits or `_`, and
+    reserved words such as `json`, `by`, `on` or `pattern`, in any case;
+  - a header name outside the HTTP token grammar;
+  - a `query_tag` name containing `,` or `=`, or a value containing `,` (the
+    `X-Query-Tags` separators);
+  - header or tag values with surrounding whitespace (trimmed on the way in).
 - A key is either omitted, and gets its documented default, or says something. Every key
   rejects null, every list rejects an empty list and null entries (which YAML would drop),
   and `regex`, `source`, `enforcement`, `default_action`, `on_parse_error` and
@@ -719,9 +735,11 @@ Everything needed to roll out guardrails safely:
 - **Parser version skew.** Lokxy's vendored parser can lag the backends. With
   `on_parse_error: allow`, queries using newer syntax are forwarded unevaluated.
 - **The parse-cost guard mirrors Loki's lexer.** It copies Loki's table of function names;
-  a function added in a newer Loki is not counted until the table is updated. It protects
-  Lokxy only: with `on_parse_error: allow`, a costly query is still forwarded, and each
-  backend Loki parses it at the same cost.
+  a function added in a newer Loki is not counted until the table is updated. It runs only
+  when Lokxy parses the query, that is when a rule or setting needs it; otherwise a costly
+  query is forwarded and each backend Loki parses it at full cost. A long query with an
+  uncalled function name early on (see "Parse errors") is rejected even if it is
+  legitimate.
 - **Unrouted paths bypass policies** unless `unrouted_paths: block`.
 - **Header conditions are only as trustworthy as the proxy in front of Lokxy.**
 - **Warnings in the response body** are limited to `/query` and `/query_range`; other

@@ -68,7 +68,7 @@ func TestParseGroups(t *testing.T) {
 }
 
 func TestLexCost(t *testing.T) {
-	long := strings.Repeat("a", 20000) // (20 KB)^2 alone exceeds maxLexCost
+	long := strings.Repeat("a", 40000) // (40 KB)^2 alone exceeds maxLexCost
 	tests := []struct {
 		name string
 		q    string
@@ -78,6 +78,9 @@ func TestLexCost(t *testing.T) {
 		{"uppercase is matched too", `{RATE="x"} |= "` + long + `"`, true},
 		{"non-function label", `{app="x"} |= "` + long + `"`, false},
 		{"real calls", `sum by (level) (rate({app="x"} |= "` + long + `" [5m]))`, false},
+		{"uncalled conversion name", `{app="x"} | logfmt | duration > 10s |~ "` + long + `"`, true},
+		{"same filter at the end is cheap", `{app="x"} | logfmt |~ "` + long + `" | duration > 10s`, false},
+		{"BY and WITHOUT in any case", `SUM BY (a) (COUNT_OVER_TIME({app="x"}[5m])) or sum Without (b) (vector(0)) # ` + long, false},
 		{"call after spaces", `count_over_time  ({app="x"} |= "` + long + `" [5m])`, false},
 		{"without clause", `sum without (pod) (rate({app="x"}[5m])) or vector(0) # ` + long, false},
 		{"name only inside a string", `{app="x"} |= "rate rate rate ` + long + `"`, false},
@@ -96,22 +99,20 @@ func TestLexCost(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			require.Equal(t, tc.over, lexCost(tc.q) > maxLexCost, "cost %d", lexCost(tc.q))
+			require.Equal(t, tc.over, lexCost(tc.q, maxLexCost) > maxLexCost, "cost %d", lexCost(tc.q, maxLexCost))
 		})
 	}
 }
 
-func TestQuadraticQueryRejectedFast(t *testing.T) {
-	// 2000 labels named rate take Loki's parser about 90 s; the guard answers at once
+func TestLexCostIsLinear(t *testing.T) {
+	// 2000 labels named rate take Loki's parser about 90 s; the estimate stops at the limit
 	q := "{" + strings.TrimSuffix(strings.Repeat(`rate="x",`, 2000), ",") + "}"
 	start := time.Now()
-	_, err := parseGroups(q)
-	require.ErrorContains(t, err, "too costly to parse")
+	require.Greater(t, lexCost(q, maxLexCost), maxLexCost)
+	// 25k calls cost nothing, and checking each one must not rescan the rest of the query
+	calls := strings.Repeat("Rate(", 25000)
+	require.Zero(t, lexCost(calls, maxLexCost))
 	require.Less(t, time.Since(start), time.Second)
-
-	// a long ordinary query still parses
-	_, err = parseGroups(`sum by (level) (rate({app="x"} |= "` + strings.Repeat("a", 100000) + `" [5m]))`)
-	require.NoError(t, err)
 }
 
 func TestExtractQueries(t *testing.T) {

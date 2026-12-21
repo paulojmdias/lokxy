@@ -76,11 +76,6 @@ func isCatchAll(m *labels.Matcher) bool {
 // and returns its selector groups. syntax.MatcherGroups drops empty `{}`
 // selectors, so those are added back by walking the AST.
 func parseGroups(query string) ([]group, error) {
-	if c := lexCost(query); c > maxLexCost {
-		return nil, fmt.Errorf("query too costly to parse safely: identifiers named like LogQL functions "+
-			"(rate, count, bytes, ...) and not called make Loki's lexer quadratic (estimated %d > %d); "+
-			"rename the label or shorten the query", c, maxLexCost)
-	}
 	expr, err := syntax.ParseExprWithoutValidation(query)
 	if err != nil {
 		return nil, err
@@ -176,9 +171,14 @@ func ExtractQueries(r *http.Request, pattern string) ([]string, error) {
 	return out, nil
 }
 
-// maxLexCost bounds the work Loki's lexer may do on one query: about 30 ms on a
-// laptop. Ordinary queries, even 100 KB long, cost close to nothing.
-const maxLexCost = 100_000_000
+// maxLexCost bounds the lexer work of one request: about 300 ms on a laptop.
+// One uncalled function name (| duration > 10s) fits with up to ~30 KB after it.
+const maxLexCost = 1_000_000_000
+
+// tooCostly is the rejection reason for a request over maxLexCost.
+const tooCostly = "query too costly to parse safely: an identifier named like a LogQL function " +
+	"(duration, bytes, count, rate, ...) and not called makes Loki's lexer read to the end of the query, " +
+	"once per occurrence; move such filters to the end of the query, rename the label, or shorten the query"
 
 // functionNames is Loki's lexer table of identifiers that may start a function
 // call (functionTokens in pkg/logql/syntax/lex.go).
@@ -202,8 +202,8 @@ var functionNames = map[string]bool{
 // about (bytes left)^2, so many such labels make parsing cubic. Strings, char
 // literals and comments are skipped the way Go's text/scanner (which Loki uses
 // with default settings) skips them; anything unterminated is scanned as code,
-// so the estimate can only err high.
-func lexCost(q string) int {
+// so the estimate can only err high. It returns early once over limit.
+func lexCost(q string, limit int) int {
 	cost := 0
 	for i := 0; i < len(q); {
 		switch c := q[i]; {
@@ -229,7 +229,7 @@ func lexCost(q string) int {
 			}
 			if functionNames[strings.ToLower(q[i:j])] && !callFollows(q[j:]) {
 				left := len(q) - j
-				if cost += left * left; cost > maxLexCost {
+				if cost += left * left; cost > limit {
 					return cost
 				}
 			}
@@ -242,8 +242,13 @@ func lexCost(q string) int {
 // callFollows mirrors isFunction's quick exits: after spaces, "(" or a "by" or
 // "without" prefix ends its scan at once.
 func callFollows(rest string) bool {
-	rest = strings.ToLower(strings.TrimLeftFunc(rest, unicode.IsSpace))
-	return strings.HasPrefix(rest, "(") || strings.HasPrefix(rest, "by") || strings.HasPrefix(rest, "without")
+	rest = strings.TrimLeftFunc(rest, unicode.IsSpace)
+	return strings.HasPrefix(rest, "(") || hasPrefixFold(rest, "by") || hasPrefixFold(rest, "without")
+}
+
+// hasPrefixFold is a case-insensitive HasPrefix that reads only len(prefix) bytes.
+func hasPrefixFold(s, prefix string) bool {
+	return len(s) >= len(prefix) && strings.EqualFold(s[:len(prefix)], prefix)
 }
 
 // skipQuoted returns the index after the quoted literal starting at i. Escapes

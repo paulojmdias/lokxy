@@ -150,6 +150,9 @@ func TestValidateErrors(t *testing.T) {
 		{"label name with a space", rule("    when: [{name: 'service name', values: [a]}]\n"), "can never appear in a LogQL selector"},
 		{"label name starting with a digit", rule("    when: [{name: 1app, absent: true}]\n"), "can never appear in a LogQL selector"},
 		{"label name with a dash", rule("    when: [{name: my-app}]\n"), "can never appear in a LogQL selector"},
+		{"label name is a reserved word", rule("    when: [{name: json, absent: true}]\n"), "label name \"json\" can never appear"},
+		{"label name is a reserved word in any case", rule("    when: [{name: By, values: [a]}]\n"), "label name \"By\" can never appear"},
+		{"requirement label is a reserved word", "rules:\n  - {name: a, action: require_matcher, reason: r, require: [{name: pattern}]}\n", "require[0]: label name \"pattern\""},
 		{"header name with a space", rule("    when: [{source: header, name: 'X-Forwarded User'}]\n"), "not a valid HTTP header name"},
 		{"header name with non-ASCII", rule("    when: [{source: header, name: 'X-Größe'}]\n"), "not a valid HTTP header name"},
 		{"tag name with =", rule("    when: [{source: query_tag, name: 'a=b'}]\n"), "cannot contain"},
@@ -374,6 +377,7 @@ func TestValidNamesAccepted(t *testing.T) {
       - {name: _private, values: ["x"]}
       - {name: größe, absent: true}
       - {name: app2, values: ["  padded label values are fine "]}
+      - {name: duration, values: ["function names are labels"]}
       - {source: header, name: "X-Forwarded-User", values: ["alice"]}
       - {source: header, name: "x!#$%&'*+-.^_|~0", values: [""]}
       - {source: query_tag, name: Source, values: ["grafana-lokiexplore-app"]}

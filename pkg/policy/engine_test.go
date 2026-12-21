@@ -2,11 +2,13 @@ package policy
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -762,12 +764,39 @@ func TestDefaultBlockSkipsQueriesWithoutSelectors(t *testing.T) {
 	require.Equal(t, ResultReject, e.Evaluate(Request{Pattern: EndpointQueryRange}).Result)
 }
 
-func TestTooCostlyQueryFollowsOnParseError(t *testing.T) {
-	q := qr(`{rate="x"} |= "` + strings.Repeat("a", 20000) + `"`)
-	d := engine(t, "on_parse_error: block", emptySel).Evaluate(q)
+func TestTooCostlyQueryAlwaysRejected(t *testing.T) {
+	tail := strings.Repeat("a", 40000)
+	allowAdmin := `
+  - name: admin
+    action: allow
+    when: [{source: header, name: X-Admin, values: ["1"]}]`
+	// on_parse_error: allow (the default) and an allow rule must not let it through
+	e := engine(t, "", allowAdmin+emptySel)
+	for _, q := range []string{
+		`{} | duration > 0s # ` + tail,
+		"{" + strings.TrimSuffix(strings.Repeat(`rate="x",`, 2000), ",") + "}",
+	} {
+		start := time.Now()
+		d := e.Evaluate(Request{Pattern: EndpointQueryRange, Queries: []string{q}, Header: http.Header{"X-Admin": {"1"}}})
+		require.Equal(t, ResultReject, d.Result)
+		require.Contains(t, d.Message(), "too costly to parse")
+		require.NoError(t, d.ParseErr)
+		require.Less(t, time.Since(start), time.Second)
+	}
+	// a long ordinary query still parses
+	require.Equal(t, ResultPass, e.Evaluate(qr(`sum by (level) (rate({app="x"} |= "`+strings.Repeat("a", 100000)+`" [5m]))`)).Result)
+}
+
+func TestLexBudgetIsPerRequest(t *testing.T) {
+	e := engine(t, "", emptySel+"    endpoints: [/loki/api/v1/series]\n")
+	// each selector costs about (20 KB)^2, under the budget alone but not together
+	sel := func(i int) string {
+		return fmt.Sprintf(`{app="%d"} | duration > 0s # %s`, i, strings.Repeat("a", 20000))
+	}
+	require.Equal(t, ResultPass, e.Evaluate(Request{Pattern: EndpointSeries, Queries: []string{sel(0)}}).Result)
+	d := e.Evaluate(Request{Pattern: EndpointSeries, Queries: []string{sel(0), sel(1), sel(2)}})
 	require.Equal(t, ResultReject, d.Result)
 	require.Contains(t, d.Message(), "too costly to parse")
-	require.Equal(t, ResultParseError, engine(t, "", emptySel).Evaluate(q).Result)
 }
 
 func TestUnrouted(t *testing.T) {

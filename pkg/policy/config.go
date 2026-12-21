@@ -15,7 +15,8 @@ import (
 	"regexp/syntax"
 	"slices"
 	"strings"
-	"unicode"
+
+	logsyntax "github.com/grafana/loki/v3/pkg/logql/syntax"
 )
 
 // Rule actions.
@@ -450,7 +451,7 @@ func checkName(name string) error {
 }
 
 // checkCanMatch rejects names and values that no request can ever carry, which
-// would silently disable the rule: a label name that is not a LogQL identifier,
+// would silently disable the rule: a label name Loki's parser rejects,
 // a header name outside the HTTP token grammar, a tag key or value with "," or
 // "=" (the X-Query-Tags separators), and header or tag values with surrounding
 // whitespace (both are trimmed on the way in).
@@ -486,15 +487,11 @@ func (c *Condition) checkCanMatch() error {
 	return nil
 }
 
-// isLabelName reports whether name is an identifier as LogQL selectors (Go's
-// text/scanner) read it: a letter or "_", then letters, digits or "_".
+// isLabelName reports whether Loki's parser reads name as a selector label.
+// Reserved words (json, by, on, pattern, ...) are not, in any case.
 func isLabelName(name string) bool {
-	for i, r := range name {
-		if r != '_' && !unicode.IsLetter(r) && (i == 0 || !unicode.IsDigit(r)) {
-			return false
-		}
-	}
-	return name != ""
+	m, err := logsyntax.ParseMatchers("{"+name+`=""}`, false)
+	return err == nil && len(m) == 1 && m[0].Name == name
 }
 
 // isHeaderName reports whether name is an RFC 9110 token, as
