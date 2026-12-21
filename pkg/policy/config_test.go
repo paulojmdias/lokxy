@@ -135,6 +135,7 @@ func TestValidateErrors(t *testing.T) {
 		{"values and regex", rule("    when: [{name: x, values: [a], regex: b}]\n"), "mutually exclusive"},
 		{"bad regex", rule("    when: [{name: x, regex: '('}]\n"), "invalid regex"},
 		{"regex balanced only by anchoring", rule("    when: [{name: x, regex: 'foo)|(bar'}]\n"), "invalid regex"},
+		{"regex with unterminated \\Q", rule("    when: [{name: x, regex: '\\Qfoo'}]\n"), "invalid regex"},
 		{"types on header", rule("    when: [{source: header, name: x, types: ['=']}]\n"), "only valid with source query"},
 		{"absent on tag", rule("    when: [{source: query_tag, name: x, absent: true}]\n"), "only valid with source query"},
 		{"empty_selector on header", rule("    when: [{source: header, empty_selector: true}]\n"), "only valid with source query"},

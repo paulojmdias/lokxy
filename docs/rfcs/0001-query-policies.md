@@ -239,7 +239,7 @@ list must match (AND). To express OR, write several rules.
 | `regex` | RE2 pattern, fully anchored, as an alternative to `values` |
 | `types` | `query` only: restrict to matcher types (`=`, `!=`, `=~`, `!~`); empty means any |
 | `absent` | `query` only: matches when the group has no matcher on `name` |
-| `empty_selector` | `query` only: matches when every matcher in the group is a catch-all |
+| `empty_selector` | `query` only: matches when no matcher in the group narrows it (see below) |
 
 **Query conditions.** For each group, `types` decides whether the label is eligible: the
 group needs at least one matcher on `name` of an allowed type. Then, for each matcher on
@@ -262,9 +262,11 @@ Matchers are compiled once per rule when the config loads. Per request, only the
 matchers are built (by the parser).
 
 **Catch-all matchers** are `=~".*"`, `=~".+"`, `=~".*?"`, `=~".+?"`, `!=""` and `!~""`.
-`empty_selector` matches a group that is literally `{}` or contains only catch-all
-matchers and `=`/`=~` matchers that accept the empty string (`foo=""`, `foo=~"a*"`), which do
-not narrow the query. This is a heuristic, not general regex equivalence (see
+`empty_selector` matches a group with no matcher that narrows it. Only a positive matcher
+(`=`, `=~`) that is not a catch-all and does not accept the empty string narrows. Catch-alls,
+matchers accepting `""` (`foo=""`, `foo=~"a*"`) and every negative matcher (`!=`, `!~`) do
+not: they read every stream or only exclude from all of them. So `{}`,
+`{app=~".+", foo!="x"}` and `{app!="x"}` match, while `{app="x", foo!="y"}` does not. This is a heuristic, not general regex equivalence (see
 [Known limitations](#known-limitations)).
 
 **Header conditions** compare against request headers. Names are case-insensitive
@@ -551,7 +553,9 @@ snapshot stays active. Checks:
 - Rule names are present and unique.
 - `action`, `enforcement`, `source`, `types`, `default_action`, `on_parse_error` and
   `unrouted_paths` have valid values.
-- `regex` values and injected `=~`/`!~` values compile.
+- `regex` values and injected `=~`/`!~` values compile, both alone and fully anchored
+  (`^(?:...)$`). Alone rejects a stray `)` that anchoring would balance (`foo)|(bar`);
+  anchored rejects a `\Q` without a closing `\E`, which would swallow the anchor.
 - `values` and `regex` are not both set; `empty_selector` is not combined with other
   query fields; `types`, `absent` and `empty_selector` are only used with `source: query`.
 - Query conditions of `allow` rules use `values`, `absent` or `empty_selector`; `regex` or a

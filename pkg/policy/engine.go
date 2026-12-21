@@ -175,7 +175,11 @@ func Compile(cfg Config) (*Engine, error) {
 			cc := compiledCond{Condition: c}
 			cc.contained = r.Action == ActionAllow && c.Source == SourceQuery && len(c.Values) > 0
 			if c.Regex != "" {
-				cc.re = regexp.MustCompile("^(?:" + c.Regex + ")$") // validated above
+				re, err := compileAnchored(c.Regex)
+				if err != nil { // already validated; never panic on operator input
+					return nil, fmt.Errorf("rule %q: invalid regex: %w", r.Name, err)
+				}
+				cc.re = re
 			}
 			switch c.Source {
 			case SourceHeader:
@@ -376,7 +380,7 @@ func (c *compiledCond) matchStrings(vals []string) bool {
 
 func (c *compiledCond) matchGroup(g group) bool {
 	if c.EmptySelector {
-		return slices.IndexFunc(g, func(m *labels.Matcher) bool { return !isCatchAll(m) && !acceptsEmpty(m) }) < 0
+		return !slices.ContainsFunc(g, narrows)
 	}
 	if c.Absent {
 		return slices.IndexFunc(g, func(m *labels.Matcher) bool { return m.Name == c.Name }) < 0
@@ -470,6 +474,13 @@ func satisfies(g group, q Requirement) bool {
 // query: Loki only filters on it after fetching chunks.
 func acceptsEmpty(m *labels.Matcher) bool {
 	return (m.Type == labels.MatchEqual || m.Type == labels.MatchRegexp) && m.Matches("")
+}
+
+// narrows reports whether m restricts which streams are read: a positive
+// matcher (=, =~) that is not a catch-all and does not accept "". Negative
+// matchers never narrow, they only exclude from everything else.
+func narrows(m *labels.Matcher) bool {
+	return (m.Type == labels.MatchEqual || m.Type == labels.MatchRegexp) && !isCatchAll(m) && !acceptsEmpty(m)
 }
 
 // parseQueryTags parses X-Query-Tags ("k=v,k2=v2") into lower-cased keys.

@@ -549,7 +549,12 @@ func TestEmptySelectorIgnoresEmptyAcceptingMatchers(t *testing.T) {
 		`{foo=~"a*"}`:             ResultReject,
 		`{app="x", foo=""}`:       ResultPass,
 		`{app=~"x.+", foo=~".*"}`: ResultPass,
-		`{app!="x", foo=""}`:      ResultPass,
+		`{app!="x", foo=""}`:      ResultReject, // negatives never narrow
+		`{app=~".+", foo!="x"}`:   ResultReject,
+		`{app!="x"}`:              ResultReject,
+		`{foo!~"a|b"}`:            ResultReject,
+		`{app="x", foo!="y"}`:     ResultPass,
+		`{app=~"x.+", foo!="y"}`:  ResultPass,
 		`{app=~"[\\s\\S]*"}`:      ResultReject, // accepts "", so it does not narrow
 		`{app=~"[\\s\\S]+"}`:      ResultPass,   // known limitation: not a listed catch-all
 	} {
@@ -668,6 +673,24 @@ func TestDefaultBlockForcesParsing(t *testing.T) {
 	d = engine(t, "default_action: block", "").Evaluate(Request{Pattern: EndpointLabels, Queries: []string{`{a=`}})
 	require.Equal(t, ResultPass, d.Result)
 	require.NoError(t, d.ParseErr)
+}
+
+func TestRegexConditionMatchesFully(t *testing.T) {
+	rules := `
+  - {name: lit, action: block, enforcement: enforce, reason: r, when: [{name: b, regex: '\Qa.b\E'}]}
+`
+	e := engine(t, "", rules)
+	require.Equal(t, ResultReject, e.Evaluate(qr(`{b="a.b"}`)).Result)
+	require.Equal(t, ResultPass, e.Evaluate(qr(`{b="axb"}`)).Result, "\\Q quotes the dot")
+	require.Equal(t, ResultPass, e.Evaluate(qr(`{b="a.bc"}`)).Result, "anchored")
+}
+
+func TestCompileRejectsUnterminatedQuote(t *testing.T) {
+	cfg := Config{Rules: []Rule{{Name: "r", Action: ActionBlock, Reason: "x", When: []Condition{{Name: "b", Regex: `\Qfoo`}}}}}
+	require.NotPanics(t, func() {
+		_, err := Compile(cfg)
+		require.ErrorContains(t, err, "invalid regex")
+	})
 }
 
 func TestUnrouted(t *testing.T) {

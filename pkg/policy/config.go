@@ -370,9 +370,7 @@ func (c *Condition) validate() error {
 		return errors.New("values and regex are mutually exclusive")
 	}
 	if c.Regex != "" {
-		// Compile the pattern alone first: wrapping could balance a stray paren,
-		// e.g. foo)|(bar would become ^(?:foo)|(bar)$ and match partially.
-		if _, err := regexp.Compile(c.Regex); err != nil {
+		if _, err := compileAnchored(c.Regex); err != nil {
 			return fmt.Errorf("invalid regex: %w", err)
 		}
 	}
@@ -410,6 +408,17 @@ func hasAbsent(when []Condition) bool {
 
 func hasQueryValues(when []Condition) bool {
 	return slices.ContainsFunc(when, func(c Condition) bool { return c.Source == SourceQuery && len(c.Values) > 0 })
+}
+
+// compileAnchored compiles expr as a full match. The pattern must compile both
+// alone and wrapped: alone catches a stray paren that wrapping would balance
+// (foo)|(bar would become ^(?:foo)|(bar)$ and match partially), wrapped catches
+// a \Q with no \E, which would swallow the closing )$ as literal text.
+func compileAnchored(expr string) (*regexp.Regexp, error) {
+	if _, err := regexp.Compile(expr); err != nil {
+		return nil, err
+	}
+	return regexp.Compile("^(?:" + expr + ")$")
 }
 
 func checkTypes(types []string) error {
