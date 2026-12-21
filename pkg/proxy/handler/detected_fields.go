@@ -26,6 +26,7 @@ type DetectedFieldOut struct {
 	Type        string   `json:"type,omitempty"`
 	Cardinality int      `json:"cardinality"`
 	Parsers     []string `json:"parsers,omitempty"`
+	JSONPath    []string `json:"jsonPath,omitempty"`
 }
 
 // LokiDetectedFieldsOut mirrors Loki's modern response (fields + optional limit).
@@ -51,6 +52,7 @@ type detectedFieldsInA struct {
 		Type        string   `json:"type"`
 		Cardinality int      `json:"cardinality"`
 		Parsers     []string `json:"parsers"`
+		JSONPath    []string `json:"jsonPath"`
 	} `json:"fields"`
 	Limit *int `json:"limit,omitempty"`
 }
@@ -65,14 +67,15 @@ type detectedFieldsInB struct {
 	} `json:"detectedFields"`
 }
 
-// fieldAgg accumulates cardinality, first non-empty type, and a set of parsers.
+// fieldAgg accumulates cardinality, first non-empty type and JSON path, and a set of parsers.
 type fieldAgg struct {
 	cardinality int
 	typ         string
 	pset        map[string]struct{}
+	jsonPath    []string
 }
 
-func addDetectedField(merged map[string]*fieldAgg, label, typ string, cardinality int, parsers []string) {
+func addDetectedField(merged map[string]*fieldAgg, label, typ string, cardinality int, parsers, jsonPath []string) {
 	if label == "" {
 		return
 	}
@@ -84,6 +87,9 @@ func addDetectedField(merged map[string]*fieldAgg, label, typ string, cardinalit
 	m.cardinality += cardinality
 	if m.typ == "" && typ != "" {
 		m.typ = typ
+	}
+	if len(m.jsonPath) == 0 {
+		m.jsonPath = jsonPath
 	}
 	for _, p := range parsers {
 		if p == "" {
@@ -144,7 +150,7 @@ func HandleLokiDetectedFields(ctx context.Context, w http.ResponseWriter, result
 		var a detectedFieldsInA
 		if json.Unmarshal(body, &a) == nil && (a.Fields != nil || a.Limit != nil) {
 			for _, f := range a.Fields {
-				addDetectedField(merged, f.Label, f.Type, f.Cardinality, f.Parsers)
+				addDetectedField(merged, f.Label, f.Type, f.Cardinality, f.Parsers, f.JSONPath)
 			}
 			// keep first non-nil limit
 			if limit == nil && a.Limit != nil {
@@ -161,7 +167,7 @@ func HandleLokiDetectedFields(ctx context.Context, w http.ResponseWriter, result
 				if label == "" {
 					label = f.Field
 				}
-				addDetectedField(merged, label, "", f.Cardinality, nil)
+				addDetectedField(merged, label, "", f.Cardinality, nil, nil)
 			}
 			continue
 		}
@@ -182,6 +188,7 @@ func HandleLokiDetectedFields(ctx context.Context, w http.ResponseWriter, result
 			Type:        a.typ,
 			Cardinality: a.cardinality,
 			Parsers:     parsers,
+			JSONPath:    a.jsonPath,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Label < out[j].Label })

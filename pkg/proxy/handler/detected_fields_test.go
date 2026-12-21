@@ -31,7 +31,7 @@ func TestDetectedFields_VariantA_Single(t *testing.T) {
 	logger := log.NewNopLogger()
 	body := `{
 		"fields":[
-			{"label":"app","type":"string","cardinality":3,"parsers":["logfmt"]},
+			{"label":"app","type":"string","cardinality":3,"parsers":["json"],"jsonPath":["kubernetes","app"]},
 			{"label":"instance","type":"string","cardinality":2,"parsers":null}
 		],
 		"limit": 1000
@@ -52,6 +52,8 @@ func TestDetectedFields_VariantA_Single(t *testing.T) {
 	require.NotNil(t, out.Limit)
 	require.Equal(t, 1000, *out.Limit)
 	require.Len(t, out.Fields, 2)
+
+	require.Equal(t, []string{"kubernetes", "app"}, out.Fields[0].JSONPath)
 
 	// ensure sort by label
 	for i := 1; i < len(out.Fields); i++ {
@@ -214,14 +216,14 @@ func TestDetectedFieldValues_InvalidJSONAndReaderErr(t *testing.T) {
 func TestAddDetectedField_EmptyLabel(t *testing.T) {
 	// addDetectedField should silently skip entries with an empty label.
 	merged := make(map[string]*fieldAgg)
-	addDetectedField(merged, "", "keyword", 10, []string{"json"})
+	addDetectedField(merged, "", "keyword", 10, []string{"json"}, nil)
 	require.Empty(t, merged, "empty label should not be added to merged map")
 }
 
 func TestAddDetectedField_AccumulatesCardinality(t *testing.T) {
 	merged := make(map[string]*fieldAgg)
-	addDetectedField(merged, "level", "keyword", 5, []string{"json"})
-	addDetectedField(merged, "level", "", 3, []string{"logfmt"})
+	addDetectedField(merged, "level", "keyword", 5, []string{"json"}, nil)
+	addDetectedField(merged, "level", "", 3, []string{"logfmt"}, []string{"log", "level"})
 
 	agg, ok := merged["level"]
 	require.True(t, ok)
@@ -229,6 +231,7 @@ func TestAddDetectedField_AccumulatesCardinality(t *testing.T) {
 	require.Equal(t, "keyword", agg.typ) // first non-empty type is kept
 	require.Contains(t, agg.pset, "json")
 	require.Contains(t, agg.pset, "logfmt")
+	require.Equal(t, []string{"log", "level"}, agg.jsonPath) // first non-empty path is kept
 }
 
 func TestHandleLokiDetectedFields_NilResponse(t *testing.T) {
