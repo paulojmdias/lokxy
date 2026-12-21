@@ -95,9 +95,15 @@ func TestExtractQueries(t *testing.T) {
 		{"labels with query", func() *http.Request {
 			return httptest.NewRequest(http.MethodGet, "/x?query=%7Ba%3D%22b%22%7D", nil)
 		}, EndpointLabels, []string{`{a="b"}`}},
-		{"empty value", func() *http.Request {
+		{"explicit empty query is kept", func() *http.Request {
 			return httptest.NewRequest(http.MethodGet, "/x?query=", nil)
-		}, EndpointQuery, nil},
+		}, EndpointQuery, []string{""}},
+		{"series empty match[] is kept", func() *http.Request {
+			return httptest.NewRequest(http.MethodGet, "/x?match[]=", nil)
+		}, EndpointSeries, []string{""}},
+		{"series empty among values", func() *http.Request {
+			return httptest.NewRequest(http.MethodGet, "/x?match[]=&match[]="+url.QueryEscape(`{a="b"}`), nil)
+		}, EndpointSeries, []string{"", `{a="b"}`}},
 		{"series match[]", func() *http.Request {
 			return httptest.NewRequest(http.MethodGet, "/x?match[]="+url.QueryEscape(`{a="b"}`)+"&match[]="+url.QueryEscape(`{c=~".+"}`), nil)
 		}, EndpointSeries, []string{`{a="b"}`, `{c=~".+"}`}},
@@ -123,7 +129,7 @@ func TestExtractQueries(t *testing.T) {
 		}, EndpointQuery, []string{"{}"}},
 		{"empty first query wins", func() *http.Request {
 			return httptest.NewRequest(http.MethodGet, "/x?query=&query=%7B%7D", nil)
-		}, EndpointQuery, nil},
+		}, EndpointQuery, []string{""}},
 		{"post body query wins over url", func() *http.Request {
 			r := httptest.NewRequest(http.MethodPost, "/x?query=%7Ba%3D", strings.NewReader(form))
 			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")

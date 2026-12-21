@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"reflect"
 	"regexp"
+	"regexp/syntax"
 	"slices"
 	"strings"
 )
@@ -79,6 +80,8 @@ type Condition struct {
 	Types         []string `yaml:"types"`
 	Absent        bool     `yaml:"absent"`
 	EmptySelector bool     `yaml:"empty_selector"`
+
+	re *regexp.Regexp // Regex, anchored; set by Validate so Compile does not compile it again
 }
 
 // UnmarshalYAML accepts `value: x` as shorthand for `values: [x]`.
@@ -341,8 +344,8 @@ func (r *Rule) validate() error {
 			return errors.New("require must list at least one label for action require_matcher")
 		}
 		for j, q := range r.Require {
-			if q.Name == "" {
-				return fmt.Errorf("require[%d]: name is required", j)
+			if err := checkName(q.Name); err != nil {
+				return fmt.Errorf("require[%d]: %w", j, err)
 			}
 			if err := checkTypes(q.Types); err != nil {
 				return fmt.Errorf("require[%d]: %w", j, err)
@@ -369,10 +372,18 @@ func (c *Condition) validate() error {
 	if len(c.Values) > 0 && c.Regex != "" {
 		return errors.New("values and regex are mutually exclusive")
 	}
-	if c.Regex != "" {
-		if _, err := compileAnchored(c.Regex); err != nil {
+	// Reuse the regex compiled by an earlier Validate only if it came from the
+	// current Regex, so config.Validate then Compile compiles it once, never stale.
+	switch {
+	case c.Regex == "":
+		c.re = nil
+	case c.re == nil || c.re.String() != anchored(c.Regex):
+		c.re = nil
+		re, err := compileAnchored(c.Regex)
+		if err != nil {
 			return fmt.Errorf("invalid regex: %w", err)
 		}
+		c.re = re
 	}
 	if c.Source != SourceQuery && (len(c.Types) > 0 || c.Absent || c.EmptySelector) {
 		return fmt.Errorf("types, absent and empty_selector are only valid with source query, not %s", c.Source)
@@ -386,8 +397,8 @@ func (c *Condition) validate() error {
 		}
 		return nil
 	}
-	if c.Name == "" {
-		return errors.New("name is required")
+	if err := checkName(c.Name); err != nil {
+		return err
 	}
 	if c.Absent && (len(c.Values) > 0 || c.Regex != "" || len(c.Types) > 0) {
 		return errors.New("absent cannot be combined with values, regex or types")
@@ -410,16 +421,32 @@ func hasQueryValues(when []Condition) bool {
 	return slices.ContainsFunc(when, func(c Condition) bool { return c.Source == SourceQuery && len(c.Values) > 0 })
 }
 
+// checkName rejects a blank label, header or tag name, and one with surrounding
+// whitespace: neither can ever equal a real name, so the rule would silently
+// never match.
+func checkName(name string) error {
+	switch trimmed := strings.TrimSpace(name); {
+	case trimmed == "":
+		return errors.New("name is required")
+	case trimmed != name:
+		return fmt.Errorf("name %q has surrounding whitespace", name)
+	}
+	return nil
+}
+
 // compileAnchored compiles expr as a full match. The pattern must compile both
 // alone and wrapped: alone catches a stray paren that wrapping would balance
 // (foo)|(bar would become ^(?:foo)|(bar)$ and match partially), wrapped catches
 // a \Q with no \E, which would swallow the closing )$ as literal text.
 func compileAnchored(expr string) (*regexp.Regexp, error) {
-	if _, err := regexp.Compile(expr); err != nil {
+	// Parsing is enough to reject the stray paren; only the anchored form is compiled.
+	if _, err := syntax.Parse(expr, syntax.Perl); err != nil {
 		return nil, err
 	}
-	return regexp.Compile("^(?:" + expr + ")$")
+	return regexp.Compile(anchored(expr))
 }
+
+func anchored(expr string) string { return "^(?:" + expr + ")$" }
 
 func checkTypes(types []string) error {
 	for _, t := range types {

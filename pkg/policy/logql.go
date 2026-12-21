@@ -104,11 +104,16 @@ func isFormBody(r *http.Request) bool {
 }
 
 // ExtractQueries returns the LogQL strings Loki would run for the route
-// pattern: every match[] and match value for /series (none means `{}`),
-// otherwise only the first query value, as Loki uses r.Form.Get. GET reads the
-// URL. POST also reads, ahead of the URL as in net/http, an application/x-www-form-urlencoded body, which is
-// restored on r.Body (other bodies are left untouched). An absent
-// parameter yields no queries.
+// pattern: every match[] and match value for /series, otherwise only the first
+// query value, as Loki uses r.Form.Get. GET reads the URL. POST also reads, ahead
+// of the URL as in net/http, an application/x-www-form-urlencoded body, which is
+// restored on r.Body (other bodies are left untouched).
+//
+// Absent and empty differ, as in Loki. Where the query is optional (/series,
+// /labels, /label/{name}/values, /detected_labels), none means every stream and
+// yields `{}`. Otherwise an absent query yields nothing, while an explicitly
+// empty one (including an empty match[] value) is kept: Loki parses it and
+// fails, so on_parse_error applies.
 func ExtractQueries(r *http.Request, pattern string) ([]string, error) {
 	vals := r.URL.Query()
 	if r.Method == http.MethodPost && isFormBody(r) {
@@ -136,21 +141,20 @@ func ExtractQueries(r *http.Request, pattern string) ([]string, error) {
 	}
 
 	if pattern != EndpointSeries {
-		if q := vals.Get("query"); q != "" {
-			return []string{q}, nil
-		}
-		if pattern == EndpointLabels || pattern == EndpointLabelValues || pattern == EndpointDetectedLabels {
-			return []string{"{}"}, nil // query is optional: no query reads every stream
+		qs := vals["query"]
+		switch {
+		case len(qs) > 0 && qs[0] != "":
+			return qs[:1], nil
+		case pattern == EndpointLabels || pattern == EndpointLabelValues || pattern == EndpointDetectedLabels:
+			return []string{"{}"}, nil // optional: Loki treats no or empty query as every stream
+		case len(qs) > 0:
+			return []string{""}, nil
 		}
 		return nil, nil
 	}
 	var out []string
 	for _, k := range []string{"match[]", "match"} { // Loki accepts both
-		for _, q := range vals[k] {
-			if q != "" {
-				out = append(out, q)
-			}
-		}
+		out = append(out, vals[k]...)
 	}
 	if len(out) == 0 {
 		out = []string{"{}"} // Loki reads a series call with no match as {}

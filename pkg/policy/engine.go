@@ -122,7 +122,6 @@ type compiledCond struct {
 	Condition
 	header string // canonical header name
 	tag    string // lower-cased tag key
-	re     *regexp.Regexp
 	// contained (allow rules with values): the selector must stay within Values, not just overlap.
 	contained bool
 }
@@ -174,13 +173,6 @@ func Compile(cfg Config) (*Engine, error) {
 		for _, c := range r.When {
 			cc := compiledCond{Condition: c}
 			cc.contained = r.Action == ActionAllow && c.Source == SourceQuery && len(c.Values) > 0
-			if c.Regex != "" {
-				re, err := compileAnchored(c.Regex)
-				if err != nil { // already validated; never panic on operator input
-					return nil, fmt.Errorf("rule %q: invalid regex: %w", r.Name, err)
-				}
-				cc.re = re
-			}
 			switch c.Source {
 			case SourceHeader:
 				cc.header = http.CanonicalHeaderKey(c.Name)

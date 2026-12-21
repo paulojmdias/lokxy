@@ -383,6 +383,11 @@ query conditions do not match. The exceptions are `/series`, `/labels`,
 Lokxy evaluates it as `{}` and `empty_selector` or a requirement fires. Header and query-tag
 conditions still apply either way.
 
+Absent and explicitly empty differ, as in Loki. On the optional endpoints above, an empty
+`query` also means every stream. Elsewhere an absent `query` is not evaluated, but an
+explicitly empty one (`?query=`, or an empty `match[]` value on `/series`) is kept: Loki
+parses it and fails, so Lokxy treats it as a parse error and `on_parse_error` applies.
+
 If `query` is repeated, only the first value is evaluated, with POST body values ahead of
 URL values. That is the one Loki runs. `/series` evaluates every value.
 
@@ -550,7 +555,9 @@ snapshot stays active. Checks:
 
 - Unknown keys anywhere in `query_policies` are rejected, even under a non-strict YAML
   loader, so a misspelled `when` cannot turn an `allow` rule into allow-everything.
-- Rule names are present and unique.
+- Rule names are present and unique. Condition and requirement names are not blank and have
+  no surrounding whitespace, since such a name can never equal a real label, header or tag
+  and the rule would silently never match.
 - `action`, `enforcement`, `source`, `types`, `default_action`, `on_parse_error` and
   `unrouted_paths` have valid values.
 - `regex` values and injected `=~`/`!~` values compile, both alone and fully anchored

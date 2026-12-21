@@ -693,6 +693,61 @@ func TestCompileRejectsUnterminatedQuote(t *testing.T) {
 	})
 }
 
+func TestEmptyQueryFollowsOnParseError(t *testing.T) {
+	for _, tc := range []struct {
+		url, pattern string
+	}{
+		{"/loki/api/v1/series?match[]=", EndpointSeries},
+		{"/loki/api/v1/series?match[]=&match[]=%7Ba%3D%22b%22%7D", EndpointSeries},
+		{"/loki/api/v1/query_range?query=", EndpointQueryRange},
+	} {
+		qs, err := ExtractQueries(httptest.NewRequest(http.MethodGet, tc.url, nil), tc.pattern)
+		require.NoError(t, err)
+		req := Request{Pattern: tc.pattern, Queries: qs}
+
+		d := engine(t, "on_parse_error: block", emptySel).Evaluate(req)
+		require.Equal(t, ResultReject, d.Result, tc.url)
+		require.Error(t, d.ParseErr, tc.url)
+
+		d = engine(t, "on_parse_error: allow", emptySel).Evaluate(req)
+		require.Equal(t, ResultParseError, d.Result, tc.url)
+	}
+
+	// an absent query on a required endpoint is not a parse error
+	qs, err := ExtractQueries(httptest.NewRequest(http.MethodGet, "/loki/api/v1/query_range", nil), EndpointQueryRange)
+	require.NoError(t, err)
+	d := engine(t, "on_parse_error: block", emptySel).Evaluate(Request{Pattern: EndpointQueryRange, Queries: qs})
+	require.Equal(t, ResultPass, d.Result)
+}
+
+func TestValidateCachesRegex(t *testing.T) {
+	c := parseCfg(t, "rules:\n  - {name: r, action: block, enforcement: enforce, reason: x, when: [{name: b, regex: 'pro.*'}]}\n")
+	require.NoError(t, c.Validate())
+	require.NotNil(t, c.Rules[0].When[0].re)
+
+	// a second Validate with the same Regex reuses the compiled regex
+	re := c.Rules[0].When[0].re
+	require.NoError(t, c.Validate())
+	require.Same(t, re, c.Rules[0].When[0].re)
+
+	// a regex changed after an earlier Validate is recompiled, not served stale
+	c.Rules[0].When[0].Regex = "dev"
+	e, err := Compile(c)
+	require.NoError(t, err)
+	require.Equal(t, ResultReject, e.Evaluate(qr(`{b="dev"}`)).Result)
+	require.Equal(t, ResultPass, e.Evaluate(qr(`{b="prod"}`)).Result)
+
+	// a changed regex that no longer compiles fails instead of keeping the old one
+	c.Rules[0].When[0].Regex = "("
+	require.ErrorContains(t, c.Validate(), "invalid regex")
+	require.Nil(t, c.Rules[0].When[0].re)
+
+	// clearing the regex clears the cache
+	c.Rules[0].When[0].Regex = ""
+	require.NoError(t, c.Validate())
+	require.Nil(t, c.Rules[0].When[0].re)
+}
+
 func TestUnrouted(t *testing.T) {
 	d := engine(t, "unrouted_paths: allow", emptySel).Evaluate(Request{Pattern: "/", Path: "/prometheus/api/v1/query"})
 	require.Equal(t, ResultUnrouted, d.Result)
