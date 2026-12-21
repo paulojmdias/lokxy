@@ -13,7 +13,7 @@ import (
 )
 
 func HandleLokiSeries(_ context.Context, w http.ResponseWriter, results <-chan *proxyresponse.BackendResponse, _ []string, logger log.Logger) {
-	var mergedSeries []map[string]string // Assuming series is a map of labels
+	mergedSeries := []map[string]string{} // Assuming series is a map of labels
 
 	for backendResp := range results {
 		resp := backendResp.Response
