@@ -50,7 +50,7 @@ func HandleLokiVolume(ctx context.Context, w http.ResponseWriter, results <-chan
 	ctx, span := traces.CreateSpan(ctx, "handle_volume")
 	defer span.End()
 
-	var mergedVolumes []Volume
+	mergedVolumes := []Volume{}
 	volumeMap := make(map[string]*Volume)
 
 	for backendResp := range results {
@@ -178,7 +178,7 @@ func HandleLokiVolumeRange(ctx context.Context, w http.ResponseWriter, results <
 	defer span.End()
 
 	// Volume range always returns matrix format
-	var mergedVolumes []Volume
+	mergedVolumes := []Volume{}
 	volumeMap := make(map[string]*Volume)
 
 	for backendResp := range results {
