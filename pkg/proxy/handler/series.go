@@ -51,6 +51,7 @@ func HandleLokiSeries(_ context.Context, w http.ResponseWriter, results <-chan *
 	// Log the answer series for debugging purposes
 	level.Debug(logger).Log("msg", "Grafana Answer", "series", finalResponse)
 
+	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(finalResponse); err != nil {
 		level.Error(logger).Log("msg", "Failed to encode final response", "err", err)
 	}
