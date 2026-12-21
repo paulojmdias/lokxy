@@ -57,42 +57,48 @@ builds:
     ldflags:
       - -s -w -X main.Version={{.Version}} -X main.Revision={{ .ShortCommit }}
 
+dockers_v2:
+  - images:
+      - lokxy/lokxy
+    tags:
+      - "{{ .Tag }}"
+      - "sha-{{ slice .FullCommit 0 7 }}"
+      - "{{ if not .Prerelease }}v{{ .Major }}.{{ .Minor }}{{ end }}"
+      - "{{ if not .Prerelease }}v{{ .Major }}{{ end }}"
+      - "{{ if not .Prerelease }}latest{{ end }}"
+    platforms:
+      - linux/amd64
+      - linux/arm64
+    labels:
+      org.opencontainers.image.source: https://github.com/paulojmdias/lokxy
+      org.opencontainers.image.version: "{{ .Tag }}"
+      org.opencontainers.image.revision: "{{ .FullCommit }}"
+
+# The release workflow attests the files that these two name.
+checksum:
+  name_template: checksums.txt
+docker_digest:
+  name_template: digests.txt
+
+# An SPDX SBOM per archive (needs syft).
+sboms:
+  - artifacts: archive
+
+# Keyless signatures (Sigstore): the checksum file, which covers every archive, and the images.
+signs:
+  - cmd: cosign
+    artifacts: checksum
+    signature: "${artifact}.sigstore.json"
+    args: ["sign-blob", "--bundle=${signature}", "${artifact}", "--yes"]
+
+docker_signs:
+  - cmd: cosign
+    artifacts: manifests
+    args: ["sign", "${artifact}@${digest}", "--yes"]
+
+# release-please writes the changelog and creates the release; goreleaser adds the artifacts.
 changelog:
-  sort: asc
-  use: github
-  format: "{{ .SHA }}: {{ .Message }}{{ with .AuthorUsername }} (@{{ . }}){{ end }}"
-  filters:
-    exclude:
-      - "^test:"
-      - "^test\\("
-      - "^chore: update$"
-      - "^chore: docs$"
-      - "^docs: update$"
-      - "^chore: schema$"
-      - "^chore: typo$"
-      - "^chore: auto-update generated files$"
-      - "^chore: update schema$"
-      - "^chore: schema update$"
-      - "^chore\\(deps\\): "
-      - "^(build|ci): "
-      - "merge conflict"
-      - "merge conflict"
-      - Merge pull request
-      - Merge remote-tracking branch
-      - Merge branch
-      - go mod tidy
-  groups:
-    - title: "New Features"
-      regexp: '^.*?feat(\(.+\))??!?:.+$'
-      order: 100
-    - title: "Security updates"
-      regexp: '^.*?sec(\(.+\))??!?:.+$'
-      order: 150
-    - title: "Bug fixes"
-      regexp: '^.*?(fix|refactor)(\(.+\))??!?:.+$'
-      order: 200
-    - title: "Documentation updates"
-      regexp: ^.*?docs?(\(.+\))??!?:.+$
-      order: 400
-    - title: Other work
-      order: 9999
+  disable: true
+
+release:
+  mode: keep-existing

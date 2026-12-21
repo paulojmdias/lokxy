@@ -5,10 +5,11 @@ GOOS=$(shell $(GOCMD) env GOOS)
 GOARCH=$(shell $(GOCMD) env GOARCH)
 GOFILES := $(shell find . -name "*.go" -type f ! -path "./vendor/*")
 GOLANGCI_LINT_VERSION:=v2.9.0
+GOVULNCHECK_VERSION:=v1.10.0
 GOLANGCI_LINT ?= golangci-lint
 GOFUMPT ?= gofumpt
 GOIMPORTS ?= goimports
-VERSION := $(shell git describe --tags --abbrev=0)
+VERSION := $(shell git describe --tags --abbrev=0 --match 'v*')
 REVISION := $(shell git rev-parse --short HEAD)
 
 ifeq ($(GOOS),windows)
@@ -32,7 +33,7 @@ test:
 
 .PHONY: benchmark
 benchmark:
-	$(GOCMD) test -bench=. -benchmem -run=^$$ -count=10 ./...
+	$(GOCMD) test -bench=. -benchmem -run=^$$ -count=5 ./...
 
 .PHONY: integration-test
 integration-test:
@@ -58,6 +59,15 @@ fmt-install:
 lint:
 	$(GOLANGCI_LINT) run --timeout=10m
 
+.PHONY: tidy-check
+tidy-check:
+	$(GOCMD) mod tidy -diff
+
+# GOTOOLCHAIN=auto lets govulncheck build with the Go release it requires.
+.PHONY: govulncheck
+govulncheck:
+	GOTOOLCHAIN=auto $(GOCMD) run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./...
+
 .PHONY: fmt
 fmt:
 	$(GOFUMPT) -l -w -extra .
@@ -79,26 +89,3 @@ helm-docs:
 		-v "$(PWD):/helm-docs" \
 		-u $(shell id -u):$(shell id -g) \
 		jnorwood/helm-docs:v1.11.0
-
-.PHONY: tag
-tag:
-	@if [ -z "$(TAG)" ]; then \
-		echo "TAG is required. Usage: TAG=v0.4.0 make tag"; \
-		exit 1; \
-	fi
-
-	# Ensure we're on the default branch (main)
-	@git checkout main
-
-	# Ensure it's up to date
-	@git pull origin main
-
-	# Ensure version tag does not already exist
-	@if git rev-parse "$(TAG)" >/dev/null 2>&1; then \
-		echo "Tag $(TAG) already exists."; \
-		exit 1; \
-	fi
-
-	# Create annotated tag and push it
-	@git tag -s $(TAG) -m "chore(release): $(TAG)" HEAD
-	@git push origin $(TAG)
