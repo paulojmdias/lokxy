@@ -102,3 +102,5 @@ changelog:
 
 release:
   mode: keep-existing
+  # Lets a re-run finish a release whose upload failed partway.
+  replace_existing_artifacts: true

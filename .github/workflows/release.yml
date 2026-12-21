@@ -13,6 +13,8 @@ permissions:
 
 jobs:
   release-please:
+    # Forks do not have the release app's secrets.
+    if: github.repository == 'paulojmdias/lokxy'
     runs-on: ubuntu-slim
     permissions: {}
     outputs:
