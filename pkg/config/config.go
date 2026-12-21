@@ -6,7 +6,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"gopkg.in/yaml.v2"
+	"go.yaml.in/yaml/v4"
 )
 
 var isReady atomic.Bool
