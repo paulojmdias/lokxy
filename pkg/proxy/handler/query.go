@@ -223,7 +223,7 @@ func HandleLokiQueries(_ context.Context, w http.ResponseWriter, results <-chan 
 			values := make([][]any, len(matrixEntry.Values))
 			for i, value := range matrixEntry.Values {
 				values[i] = []any{
-					value.Timestamp.Unix(),
+					value.Timestamp,
 					value.Value,
 				}
 			}
