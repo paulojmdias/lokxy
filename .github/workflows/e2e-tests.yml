@@ -1,0 +1,26 @@
+name: E2E Tests
+
+# Called by ci.yml, so its required check covers this one.
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  e2e-containers:
+    name: Binary and containers
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-go
+      - run: make e2e-test
+
+  e2e-k8s:
+    name: Helm chart on kind
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-go
+      # kind, helm and kubectl come with the runner image.
+      - run: make e2e-k8s-test

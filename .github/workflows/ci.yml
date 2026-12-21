@@ -68,6 +68,10 @@ jobs:
     name: Telemetry schema
     uses: ./.github/workflows/telemetry-check.yml
 
+  e2e:
+    name: E2E
+    uses: ./.github/workflows/e2e-tests.yml
+
   # The one CI check for the main ruleset to require: it passes only when every other job passed.
   # A job added to this workflow must be added to `needs` here, or it is not enforced.
   test:
@@ -79,6 +83,7 @@ jobs:
       - goreleaser-check
       - actionlint
       - telemetry
+      - e2e
     runs-on: ubuntu-slim
     steps:
       - name: Every CI job passed

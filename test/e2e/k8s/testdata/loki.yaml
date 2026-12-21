@@ -1,0 +1,78 @@
+# Two independent Lokis. The loki-config ConfigMap is created by the test from ../../testdata/loki.yaml.
+apiVersion: v1
+kind: Service
+metadata:
+  name: loki1
+spec:
+  selector:
+    app: loki1
+  ports:
+    - port: 3100
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: loki2
+spec:
+  selector:
+    app: loki2
+  ports:
+    - port: 3100
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: loki1
+spec:
+  selector:
+    matchLabels:
+      app: loki1
+  template:
+    metadata:
+      labels:
+        app: loki1
+    spec:
+      containers:
+        - name: loki
+          image: grafana/loki:3.7.11
+          args: ["-config.file=/etc/loki/config.yaml"]
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: 3100
+          volumeMounts:
+            - name: config
+              mountPath: /etc/loki
+      volumes:
+        - name: config
+          configMap:
+            name: loki-config
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: loki2
+spec:
+  selector:
+    matchLabels:
+      app: loki2
+  template:
+    metadata:
+      labels:
+        app: loki2
+    spec:
+      containers:
+        - name: loki
+          image: grafana/loki:3.7.11
+          args: ["-config.file=/etc/loki/config.yaml"]
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: 3100
+          volumeMounts:
+            - name: config
+              mountPath: /etc/loki
+      volumes:
+        - name: config
+          configMap:
+            name: loki-config

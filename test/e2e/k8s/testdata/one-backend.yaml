@@ -1,0 +1,9 @@
+server_groups:
+  - name: loki1
+    url: http://loki1:3100
+    timeout: 10
+    headers:
+      X-Scope-OrgID: e2e
+logging:
+  level: info
+  format: json
