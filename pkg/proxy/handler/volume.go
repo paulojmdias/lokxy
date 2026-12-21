@@ -240,6 +240,11 @@ func HandleLokiVolumeRange(ctx context.Context, w http.ResponseWriter, results <
 		for _, volume := range volumeResponse.Data.Result {
 			metricKey := createMetricKey(volume.Metric)
 
+			// Loki returns a vector instead of a matrix when every series has a single sample.
+			if len(volume.Value) > 0 {
+				volume.Values = [][]any{volume.Value}
+			}
+
 			if existingVolume, exists := volumeMap[metricKey]; exists {
 				// For volume_range, merge the matrix values
 				existingVolume.Values = mergeMatrixValues(existingVolume.Values, volume.Values)
