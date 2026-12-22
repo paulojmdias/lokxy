@@ -6,6 +6,7 @@ GOARCH=$(shell $(GOCMD) env GOARCH)
 GOFILES := $(shell find . -name "*.go" -type f ! -path "./vendor/*")
 GOLANGCI_LINT_VERSION:=v2.9.0
 GOVULNCHECK_VERSION:=v1.10.0
+BENCHSTAT_VERSION:=v0.0.0-20261209194708-331cfee220ce
 GOLANGCI_LINT ?= golangci-lint
 GOFUMPT ?= gofumpt
 GOIMPORTS ?= goimports
@@ -34,6 +35,39 @@ test:
 .PHONY: benchmark
 benchmark:
 	$(GOCMD) test -bench=. -benchmem -run=^$$ -count=5 ./...
+
+BENCH_BASE ?= origin/main
+BENCH_ROUNDS ?= 5
+BENCH_REPORT := $(BUILD)/benchmark-report.md
+BENCH_CMD = $(GOCMD) test -bench=. -benchmem -run='^$$' -benchtime=100ms ./...
+
+# Base and head run on one machine, so both get the same CPU. Each round runs
+# base, head, head, base, so load drift cancels out instead of favoring one side.
+.PHONY: benchmark-compare
+benchmark-compare:
+	@set -e; \
+	dir=$$(mktemp -d); \
+	mkdir -p $(BUILD) "$$dir/base"; \
+	git archive -o "$$dir/base.tar" $(BENCH_BASE); \
+	tar -xf "$$dir/base.tar" -C "$$dir/base"; \
+	for i in $$(seq $(BENCH_ROUNDS)); do \
+		echo "round $$i/$(BENCH_ROUNDS)"; \
+		(cd "$$dir/base" && $(BENCH_CMD)) >> "$$dir/base.txt"; \
+		$(BENCH_CMD) >> "$$dir/head.txt"; \
+		$(BENCH_CMD) >> "$$dir/head.txt"; \
+		(cd "$$dir/base" && $(BENCH_CMD)) >> "$$dir/base.txt"; \
+	done; \
+	(cd "$$dir" && GOTOOLCHAIN=auto $(GOCMD) run golang.org/x/perf/cmd/benchstat@$(BENCHSTAT_VERSION) base.txt head.txt > stat.txt); \
+	{ echo '## Benchmarks: base vs head'; \
+	  echo '`~` means no significant difference.'; \
+	  echo '```'; cat "$$dir/stat.txt"; echo '```'; } > $(BENCH_REPORT); \
+	cat $(BENCH_REPORT)
+
+# Hosted runners mix CPU models, and CodSpeed results only compare within one model.
+.PHONY: benchmark-check-cpu
+benchmark-check-cpu:
+	@grep -qs 'AMD EPYC 7763' /proc/cpuinfo || \
+		{ echo "::warning::Not an AMD EPYC 7763 runner; skipping benchmarks."; exit 1; }
 
 .PHONY: integration-test
 integration-test:
