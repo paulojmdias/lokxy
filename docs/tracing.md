@@ -30,8 +30,15 @@ To turn exporting off, set `OTEL_TRACES_EXPORTER=none`.
 | `OTEL_EXPORTER_OTLP_HEADERS` | none | Extra headers, as `key=value` pairs separated by commas |
 
 Two defaults differ from the OpenTelemetry ones: Lokxy uses gRPC, and it does not use TLS unless you ask
-for it. The scheme of the endpoint wins over `OTEL_EXPORTER_OTLP_INSECURE`, so an `https://` endpoint
-uses TLS.
+for it. To send traces over TLS, set both an `https://` endpoint and `OTEL_EXPORTER_OTLP_INSECURE=false`:
+
+```sh
+export OTEL_EXPORTER_OTLP_ENDPOINT=https://otel-collector.example.com:4317
+export OTEL_EXPORTER_OTLP_INSECURE=false
+```
+
+In Lokxy v0.9.0 an `https://` endpoint alone is not enough: traces and their headers are sent
+unencrypted. From v0.10.0 the scheme of the endpoint decides.
 
 Lokxy records every request. It ignores `OTEL_TRACES_SAMPLER`, so sample in your Collector if you need
 fewer traces.
