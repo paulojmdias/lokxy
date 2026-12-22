@@ -628,6 +628,30 @@ func TestCreateHTTPClient_InsecureSkipVerify(t *testing.T) {
 	require.NotNil(t, client)
 }
 
+func TestEmptyResultsAreLists(t *testing.T) {
+	for name, tc := range map[string]struct{ path, body string }{
+		"vector":       {"/loki/api/v1/query", `{"status":"success","data":{"resultType":"vector","result":[]}}`},
+		"matrix":       {"/loki/api/v1/query_range", `{"status":"success","data":{"resultType":"matrix","result":[]}}`},
+		"streams":      {"/loki/api/v1/query_range", `{"status":"success","data":{"resultType":"streams","result":[]}}`},
+		"series":       {"/loki/api/v1/series", `{"status":"success","data":[]}`},
+		"volume":       {"/loki/api/v1/index/volume", `{"status":"success","data":{"resultType":"vector","result":[]}}`},
+		"volume_range": {"/loki/api/v1/index/volume_range", `{"status":"success","data":{"resultType":"vector","result":[]}}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := mkUpstreamServer(t, map[string]http.HandlerFunc{
+				tc.path: func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, tc.body) },
+			})
+			defer srv.Close()
+
+			rr := httptest.NewRecorder()
+			mustMux(t, log.NewNopLogger(), mkConfig(srv.URL)).ServeHTTP(rr, httptest.NewRequest(http.MethodGet, tc.path, nil))
+			require.Equal(t, http.StatusOK, rr.Code)
+			require.Contains(t, rr.Body.String(), `[]`)
+			require.NotContains(t, rr.Body.String(), `null`)
+		})
+	}
+}
+
 func TestCreateHTTPClient_InvalidCAFile(t *testing.T) {
 	sg := cfg.ServerGroup{Name: "loki1", URL: "https://localhost:3100"}
 	sg.HTTPClientConfig.TLSConfig.CAFile = nonexistentCAFile
