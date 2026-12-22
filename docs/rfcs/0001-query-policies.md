@@ -711,6 +711,9 @@ sensitive strings.
 
 #### Phase 1: `allow`, `block`, `require_matcher`
 
+> **Status:** the engine in `pkg/policy` is implemented, but nothing calls it yet. The config and proxy
+> wiring, metrics, logs, traces and CLI flags are still to come, so `query_policies` has no effect.
+
 Everything needed to roll out guardrails safely:
 
 - Config structs, validation (rejecting `inject_matcher`), reload integration through
