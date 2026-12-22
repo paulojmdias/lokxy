@@ -31,5 +31,5 @@ Loki backends, running the Helm chart, etc.
 - [ ] `make test` passes locally.
 - [ ] `make lint` (or `golangci-lint run`) passes locally.
 - [ ] I added or updated tests covering my change.
-- [ ] I updated the documentation (README, config examples, Helm chart values) where needed.
+- [ ] I updated the documentation (`docs/`, README, Helm chart values) where needed. lokxy.io publishes `docs/` from `main`, so unreleased features say `Requires Lokxy vX.Y.Z or newer`.
 - [ ] My commit messages follow [Conventional Commits](https://www.conventionalcommits.org/).
