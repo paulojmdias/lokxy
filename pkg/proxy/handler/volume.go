@@ -50,7 +50,7 @@ func HandleLokiVolume(ctx context.Context, w http.ResponseWriter, results <-chan
 	ctx, span := traces.CreateSpan(ctx, "handle_volume")
 	defer span.End()
 
-	var mergedVolumes []Volume
+	mergedVolumes := []Volume{}
 	volumeMap := make(map[string]*Volume)
 
 	for backendResp := range results {
@@ -163,6 +163,7 @@ func HandleLokiVolume(ctx context.Context, w http.ResponseWriter, results <-chan
 		},
 	}
 
+	w.Header().Set("Content-Type", "application/json")
 	_, encSpan := traces.CreateSpan(ctx, "volume.encode_response")
 	if err := json.NewEncoder(w).Encode(finalResponse); err != nil {
 		encSpan.RecordError(err)
@@ -178,7 +179,7 @@ func HandleLokiVolumeRange(ctx context.Context, w http.ResponseWriter, results <
 	defer span.End()
 
 	// Volume range always returns matrix format
-	var mergedVolumes []Volume
+	mergedVolumes := []Volume{}
 	volumeMap := make(map[string]*Volume)
 
 	for backendResp := range results {
@@ -271,6 +272,7 @@ func HandleLokiVolumeRange(ctx context.Context, w http.ResponseWriter, results <
 		},
 	}
 
+	w.Header().Set("Content-Type", "application/json")
 	_, encSpan := traces.CreateSpan(ctx, "volume_range.encode_response")
 	if err := json.NewEncoder(w).Encode(finalResponse); err != nil {
 		encSpan.RecordError(err)
