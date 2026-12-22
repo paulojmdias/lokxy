@@ -181,7 +181,7 @@ func HandleLokiQueries(_ context.Context, w http.ResponseWriter, results <-chan 
 
 	switch resultType {
 	case loghttp.ResultTypeStream:
-		var formattedResults []map[string]any
+		formattedResults := []map[string]any{}
 		for _, stream := range mergedStreams {
 			values := make([][]any, len(stream.Entries))
 			for i, entry := range stream.Entries {
@@ -218,12 +218,12 @@ func HandleLokiQueries(_ context.Context, w http.ResponseWriter, results <-chan 
 		finalResult = formattedResults
 
 	case loghttp.ResultTypeMatrix:
-		var formattedMatrix []map[string]any
+		formattedMatrix := []map[string]any{}
 		for _, matrixEntry := range mergedMatrix {
 			values := make([][]any, len(matrixEntry.Values))
 			for i, value := range matrixEntry.Values {
 				values[i] = []any{
-					value.Timestamp.Unix(),
+					value.Timestamp,
 					value.Value,
 				}
 			}
@@ -235,7 +235,7 @@ func HandleLokiQueries(_ context.Context, w http.ResponseWriter, results <-chan 
 		finalResult = formattedMatrix
 
 	case loghttp.ResultTypeVector:
-		var formattedVector []map[string]any
+		formattedVector := []map[string]any{}
 		for _, vectorEntry := range mergedVector {
 			formattedVector = append(formattedVector, map[string]any{
 				"metric": vectorEntry.Metric,
@@ -276,6 +276,7 @@ func HandleLokiQueries(_ context.Context, w http.ResponseWriter, results <-chan 
 		finalResponse["data"].(map[string]any)["encodingFlags"] = encodingFlags
 	}
 
+	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(finalResponse); err != nil {
 		level.Error(logger).Log("msg", "Failed to encode final response", "err", err)
 	}
