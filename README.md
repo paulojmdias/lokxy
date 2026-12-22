@@ -290,7 +290,7 @@ The following APIs are supported:
 * Series API: `/loki/api/v1/series`
 * Index Stats API: `/loki/api/v1/index/stats`
 * Index Volume API: `/loki/api/v1/index/volume`
-* Index Volume Range API: `/loki/api/v1/index/volume`
+* Index Volume Range API: `/loki/api/v1/index/volume_range`
 * Detected Labels API: `/loki/api/v1/detected_labels`
 * Labels API: `/loki/api/v1/labels`
 * Label Values API: `/loki/api/v1/label/{label_name}/values`

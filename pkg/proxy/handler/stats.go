@@ -53,6 +53,7 @@ func HandleLokiStats(_ context.Context, w http.ResponseWriter, results <-chan *p
 	}
 
 	// Send the merged stats response back to the client
+	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(finalStatsResponse); err != nil {
 		level.Error(logger).Log("msg", "Failed to encode final response", "err", err)
 	}
