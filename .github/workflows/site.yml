@@ -1,0 +1,29 @@
+# lokxy.io builds from this repository's docs/: ask it to rebuild when they change.
+# The release GitHub App's token, scoped to lokxy.io, sends the dispatch.
+name: Site
+
+on:
+  push:
+    branches: [main]
+    paths: [docs/**]
+
+permissions: {}
+
+jobs:
+  dispatch:
+    # Forks do not have the release app's secrets.
+    if: github.repository == 'paulojmdias/lokxy'
+    runs-on: ubuntu-slim
+    steps:
+      - id: app
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ secrets.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: paulojmdias
+          repositories: lokxy.io
+          permission-contents: write
+      - name: Send docs-changed to paulojmdias/lokxy.io
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: gh api repos/paulojmdias/lokxy.io/dispatches -f event_type=docs-changed

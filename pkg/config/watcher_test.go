@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -76,6 +77,9 @@ func TestWatch_AtomicRename(t *testing.T) {
 }
 
 func TestWatch_KubernetesDataSymlink(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("fsnotify does not report the symlink swap on this OS, and the kubelet runs lokxy on Linux")
+	}
 	// The kubelet updates ConfigMap volumes by atomically swapping a ..data
 	// symlink; the config file itself is a symlink chain through it, so no
 	// event is ever emitted for the file's own name.

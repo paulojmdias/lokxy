@@ -780,3 +780,31 @@ func TestSumMergeSamplePairs_EmptyInputs(t *testing.T) {
 	require.Equal(t, pairs, sumMergeSamplePairs(nil, pairs))
 	require.Equal(t, pairs, sumMergeSamplePairs(pairs, nil))
 }
+
+func TestHandleLokiQueries_MatrixSubSecondTimestamps(t *testing.T) {
+	bodies := []string{
+		`{"status":"success","data":{"resultType":"matrix","result":[{"metric":{"app":"a"},"values":[[1700000000,"1"],[1700000000.5,"2"]]}],"stats":{}}}`,
+		`{"status":"success","data":{"resultType":"matrix","result":[{"metric":{"app":"a"},"values":[[1700000000.5,"3"],[1700000000.75,"4"]]}],"stats":{}}}`,
+	}
+	results := make(chan *proxyresponse.BackendResponse, len(bodies))
+	for _, body := range bodies {
+		rec := httptest.NewRecorder()
+		rec.WriteString(body)
+		results <- wrapResponse(rec.Result())
+	}
+	close(results)
+
+	w := httptest.NewRecorder()
+	HandleLokiQueries(t.Context(), w, results, nil, log.NewNopLogger())
+
+	var out struct {
+		Data struct {
+			Result []struct {
+				Values [][]any `json:"values"`
+			} `json:"result"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &out))
+	require.Len(t, out.Data.Result, 1)
+	require.Equal(t, [][]any{{1700000000.0, "1"}, {1700000000.5, "5"}, {1700000000.75, "4"}}, out.Data.Result[0].Values)
+}
