@@ -16,6 +16,7 @@
     "goimports",
     "golangci",
     "gopkg",
+    "goreleaser",
     "goroutines",
     "govulncheck",
     "headblock",
