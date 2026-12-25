@@ -291,6 +291,31 @@ func TestHandleLokiVolumeRange_SameMetricMerging(t *testing.T) {
 	require.Equal(t, "300", resp.Data.Result[0].Values[0][1])
 }
 
+func TestHandleLokiVolumeRange_VectorResponses(t *testing.T) {
+	bodies := []string{
+		`{"status":"success","data":{"resultType":"vector","result":[{"metric":{"app":"a"},"value":[120,"100"]},{"metric":{"app":"b"},"value":[120,"5"]}]}}`,
+		`{"status":"success","data":{"resultType":"vector","result":[{"metric":{"app":"a"},"value":[120,"20"]}]}}`,
+		`{"status":"success","data":{"resultType":"matrix","result":[{"metric":{"app":"a"},"values":[[60,"1"],[120,"3"]]}]}}`,
+	}
+	results := make(chan *proxyresponse.BackendResponse, len(bodies))
+	for _, body := range bodies {
+		rec := httptest.NewRecorder()
+		rec.WriteString(body)
+		results <- wrapResponse(rec.Result())
+	}
+	close(results)
+
+	w := httptest.NewRecorder()
+	HandleLokiVolumeRange(t.Context(), w, results, nil, log.NewNopLogger())
+
+	var out VolumeResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &out))
+	require.Equal(t, resultTypeMatrix, out.Data.ResultType)
+	require.Len(t, out.Data.Result, 2)
+	require.Equal(t, [][]any{{60.0, "1"}, {120.0, "123"}}, out.Data.Result[0].Values)
+	require.Equal(t, [][]any{{120.0, "5"}}, out.Data.Result[1].Values)
+}
+
 func TestHandleLokiVolumeRange_InvalidJSON(t *testing.T) {
 	logger := log.NewNopLogger()
 
