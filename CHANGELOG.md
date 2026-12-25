@@ -19,6 +19,24 @@
 
 * add output version and revision at startup and enable golangci-lint ([#16](https://github.com/paulojmdias/lokxy/issues/16)) ([1e79577](https://github.com/paulojmdias/lokxy/commit/1e795778741b237caa7c78194166c2685e86dcd9)), closes [#10](https://github.com/paulojmdias/lokxy/issues/10) [#12](https://github.com/paulojmdias/lokxy/issues/12)
 
+## [0.10.0](https://github.com/paulojmdias/lokxy/compare/v0.9.0...v0.10.0) (2026-12-25)
+
+
+### Features
+
+* add support for reload config ([#210](https://github.com/paulojmdias/lokxy/issues/210)) ([b3fd2b8](https://github.com/paulojmdias/lokxy/commit/b3fd2b8c3d86c8d6ad233ba154aff059bfdb6bc9))
+
+
+### Bug Fixes
+
+* env rendering ([#246](https://github.com/paulojmdias/lokxy/issues/246)) ([169c65e](https://github.com/paulojmdias/lokxy/commit/169c65e0120d03727b406ddba89e24e3780193c3))
+* **proxy:** close backend tail connections when the client disconnects ([#258](https://github.com/paulojmdias/lokxy/issues/258)) ([169a487](https://github.com/paulojmdias/lokxy/commit/169a4876fa708097993f1b90d299f4b49c96d3c7))
+* **proxy:** keep empty metadata on categorized log lines ([#273](https://github.com/paulojmdias/lokxy/issues/273)) ([c90ec1b](https://github.com/paulojmdias/lokxy/commit/c90ec1b13f359ffb8c88cc79205756d7224d6855))
+* **proxy:** keep sub-second timestamps in range queries ([#262](https://github.com/paulojmdias/lokxy/issues/262)) ([910904a](https://github.com/paulojmdias/lokxy/commit/910904a7ecc73db52c21b7c23d1fe77f394cce62))
+* **proxy:** return empty lists instead of null ([#268](https://github.com/paulojmdias/lokxy/issues/268)) ([4fb3c9e](https://github.com/paulojmdias/lokxy/commit/4fb3c9e56355aa94a20dca0987abd06317958f41))
+* **proxy:** send JSON responses as application/json ([#264](https://github.com/paulojmdias/lokxy/issues/264)) ([8aea1ee](https://github.com/paulojmdias/lokxy/commit/8aea1ee77f8a5b497b6f5d35a44ad0fdf83ebb2a))
+* **tracing:** preserve websocket hijacking ([#231](https://github.com/paulojmdias/lokxy/issues/231)) ([47fc146](https://github.com/paulojmdias/lokxy/commit/47fc146a962215fe57268495a1908b839964e0ca))
+
 ## [0.1.2](https://github.com/paulojmdias/lokxy/compare/0.1.1...0.1.2) (2024-10-14)
 
 
