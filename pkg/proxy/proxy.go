@@ -92,6 +92,9 @@ func (c *CustomRoundTripper) RoundTrip(req *http.Request) (*http.Response, error
 			return nil, err
 		}
 		resp.Body = io.NopCloser(gzReader) // Prevent early closure
+		// They describe the compressed body, and unmatched routes forward them to the client.
+		resp.Header.Del("Content-Encoding")
+		resp.Header.Del("Content-Length")
 	}
 
 	// Add any custom behavior for the response here, if needed

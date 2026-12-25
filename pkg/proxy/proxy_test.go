@@ -190,10 +190,13 @@ func TestProxy_UnknownPath_ForwardsFirstResponseWithGzipBody(t *testing.T) {
 	config := mkConfig(s1.URL)
 	rr := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/unknown", nil)
+	req.Header.Set("Accept-Encoding", "gzip") // otherwise Go's transport decompresses before lokxy does
 
 	mustMux(t, logger, config).ServeHTTP(rr, req)
 	require.Equal(t, http.StatusOK, rr.Code)
 	require.JSONEq(t, string(plain), rr.Body.String())
+	require.Empty(t, rr.Header().Get("Content-Encoding"))
+	require.Empty(t, rr.Header().Get("Content-Length"))
 }
 
 func TestProxy_FanOut_POSTBodyReused(t *testing.T) {
