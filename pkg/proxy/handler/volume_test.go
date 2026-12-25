@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -96,7 +97,7 @@ func TestHandleLokiVolume(t *testing.T) {
 			close(results)
 
 			w := httptest.NewRecorder()
-			HandleLokiVolume(t.Context(), w, results, nil, logger)
+			HandleLokiVolume(t.Context(), w, results, 100, logger)
 
 			var volumeResponse VolumeResponse
 			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &volumeResponse))
@@ -117,7 +118,7 @@ func TestHandleLokiVolumeWithInvalidJSON(t *testing.T) {
 	close(results)
 
 	w := httptest.NewRecorder()
-	HandleLokiVolume(t.Context(), w, results, nil, logger)
+	HandleLokiVolume(t.Context(), w, results, 100, logger)
 
 	var volumeResponse VolumeResponse
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &volumeResponse))
@@ -138,7 +139,7 @@ func TestHandleLokiVolumeResponseReaderError(t *testing.T) {
 	close(results)
 
 	w := httptest.NewRecorder()
-	HandleLokiVolume(t.Context(), w, results, nil, logger)
+	HandleLokiVolume(t.Context(), w, results, 100, logger)
 
 	var volumeResponse VolumeResponse
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &volumeResponse))
@@ -243,7 +244,7 @@ func TestHandleLokiVolume_SameMetricSumming(t *testing.T) {
 	close(results)
 
 	w := httptest.NewRecorder()
-	HandleLokiVolume(t.Context(), w, results, nil, logger)
+	HandleLokiVolume(t.Context(), w, results, 100, logger)
 
 	var resp VolumeResponse
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
@@ -259,7 +260,7 @@ func TestHandleLokiVolume_NilResponseBody(t *testing.T) {
 	close(results)
 
 	w := httptest.NewRecorder()
-	HandleLokiVolume(t.Context(), w, results, nil, logger)
+	HandleLokiVolume(t.Context(), w, results, 100, logger)
 
 	var resp VolumeResponse
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
@@ -282,7 +283,7 @@ func TestHandleLokiVolumeRange_SameMetricMerging(t *testing.T) {
 	close(results)
 
 	w := httptest.NewRecorder()
-	HandleLokiVolumeRange(t.Context(), w, results, nil, logger)
+	HandleLokiVolumeRange(t.Context(), w, results, 100, logger)
 
 	var resp VolumeResponse
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
@@ -301,7 +302,7 @@ func TestHandleLokiVolumeRange_InvalidJSON(t *testing.T) {
 	close(results)
 
 	w := httptest.NewRecorder()
-	HandleLokiVolumeRange(t.Context(), w, results, nil, logger)
+	HandleLokiVolumeRange(t.Context(), w, results, 100, logger)
 
 	var resp VolumeResponse
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
@@ -316,7 +317,7 @@ func TestHandleLokiVolumeRange_ReadError(t *testing.T) {
 	close(results)
 
 	w := httptest.NewRecorder()
-	HandleLokiVolumeRange(t.Context(), w, results, nil, logger)
+	HandleLokiVolumeRange(t.Context(), w, results, 100, logger)
 
 	var resp VolumeResponse
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
@@ -331,7 +332,7 @@ func TestHandleLokiVolumeRange_NilResponseBody(t *testing.T) {
 	close(results)
 
 	w := httptest.NewRecorder()
-	HandleLokiVolumeRange(t.Context(), w, results, nil, logger)
+	HandleLokiVolumeRange(t.Context(), w, results, 100, logger)
 
 	var resp VolumeResponse
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
@@ -414,7 +415,7 @@ func TestHandleLokiVolumeRange(t *testing.T) {
 			close(results)
 
 			w := httptest.NewRecorder()
-			HandleLokiVolumeRange(t.Context(), w, results, nil, logger)
+			HandleLokiVolumeRange(t.Context(), w, results, 100, logger)
 
 			var volumeResponse VolumeResponse
 			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &volumeResponse))
@@ -422,6 +423,58 @@ func TestHandleLokiVolumeRange(t *testing.T) {
 			require.Equal(t, statusSuccess, volumeResponse.Status)
 			require.Equal(t, resultTypeMatrix, volumeResponse.Data.ResultType)
 			require.Len(t, volumeResponse.Data.Result, tt.expectedVolumes)
+		})
+	}
+}
+
+func TestVolumeHandlersApplyLimit(t *testing.T) {
+	type handlerFunc func(context.Context, http.ResponseWriter, <-chan *proxyresponse.BackendResponse, int, log.Logger)
+
+	tests := []struct {
+		name      string
+		handler   handlerFunc
+		responses []string
+		want      string
+	}{
+		{
+			// b is the largest only after summing both backends.
+			name:    "volume keeps the largest after merging",
+			handler: HandleLokiVolume,
+			responses: []string{
+				`{"data":{"resultType":"vector","result":[{"metric":{"app":"a"},"value":[1,"50"]},{"metric":{"app":"b"},"value":[1,"40"]}]}}`,
+				`{"data":{"resultType":"vector","result":[{"metric":{"app":"c"},"value":[1,"60"]},{"metric":{"app":"b"},"value":[1,"40"]}]}}`,
+			},
+			want: `[{"metric":{"app":"b"},"value":[1,"80"],"values":null},{"metric":{"app":"c"},"value":[1,"60"],"values":null}]`,
+		},
+		{
+			// Three volumes remain because each step has its own top two. b and c tie on step 1, and b wins by name.
+			name:    "volume_range limits each step",
+			handler: HandleLokiVolumeRange,
+			responses: []string{
+				`{"data":{"resultType":"matrix","result":[{"metric":{"app":"a"},"values":[[1,"50"],[2,"1"]]},{"metric":{"app":"b"},"values":[[1,"40"],[2,"40"]]}]}}`,
+				`{"data":{"resultType":"matrix","result":[{"metric":{"app":"c"},"values":[[1,"40"],[2,"60"]]},{"metric":{"app":"d"},"values":[[1,"5"],[2,"5"]]}]}}`,
+			},
+			want: `[{"metric":{"app":"c"},"value":null,"values":[[2,"60"]]},{"metric":{"app":"a"},"value":null,"values":[[1,"50"]]},{"metric":{"app":"b"},"value":null,"values":[[1,"40"],[2,"40"]]}]`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			results := make(chan *proxyresponse.BackendResponse, len(tt.responses))
+			for _, body := range tt.responses {
+				resp := httptest.NewRecorder()
+				resp.WriteString(body)
+				results <- wrapResponse(resp.Result())
+			}
+			close(results)
+
+			w := httptest.NewRecorder()
+			tt.handler(t.Context(), w, results, 2, log.NewNopLogger())
+
+			var got struct {
+				Data struct{ Result json.RawMessage }
+			}
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
+			require.JSONEq(t, tt.want, string(got.Data.Result))
 		})
 	}
 }
