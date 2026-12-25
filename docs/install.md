@@ -76,11 +76,11 @@ build a container image from your checkout, use `make testlocal-build`: it tags 
 
 [![Nightly E2E](https://github.com/paulojmdias/lokxy/actions/workflows/e2e-nightly.yml/badge.svg?branch=main)](https://github.com/paulojmdias/lokxy/actions/workflows/e2e-nightly.yml)
 
-The end-to-end tests run Lokxy in front of two real Lokis, every night and before each release:
+The end-to-end tests run Lokxy in front of two real Lokis, on every pull request and every night:
 
 | Loki | Tested version |
 |---|---|
-| 3.7 | Newest patch, also on every pull request |
+| 3.7 | Newest patch |
 | 3.6 | Newest patch |
 | 3.5 | Newest patch |
 | `latest` | The `grafana/loki:latest` image |
