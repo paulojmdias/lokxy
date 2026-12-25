@@ -72,6 +72,27 @@ go build -o lokxy ./cmd/
 build a container image from your checkout, use `make testlocal-build`: it tags the result
 `lokxy:latest`, on your machine only.
 
+## Supported Loki versions
+
+[![Nightly E2E](https://github.com/paulojmdias/lokxy/actions/workflows/e2e-nightly.yml/badge.svg?branch=main)](https://github.com/paulojmdias/lokxy/actions/workflows/e2e-nightly.yml)
+
+The end-to-end tests run Lokxy in front of two real Lokis, every night and before each release:
+
+| Loki | Tested version |
+|---|---|
+| 3.7 | Newest patch, also on every pull request |
+| 3.6 | Newest patch |
+| 3.5 | Newest patch |
+| `latest` | The `grafana/loki:latest` image |
+| 3.5 and 3.7 together | One of each behind the same Lokxy |
+
+The exact patches are pinned in
+[`test/e2e/loki`](https://github.com/paulojmdias/lokxy/tree/main/test/e2e/loki). Other versions may
+work, but are not tested.
+
+Loki returns the level of a [log pattern](api.md) since 3.6. With an older Loki next to a newer one,
+the same pattern can appear twice: with a level and without.
+
 ## Next
 
 [Getting started](getting-started.md) runs Lokxy with a first configuration.

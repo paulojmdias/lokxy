@@ -344,20 +344,24 @@ func TestPatterns(t *testing.T) {
 		one, two = patterns(d.direct(t, loki1, path, args...)), patterns(d.direct(t, loki2, path, args...))
 		return len(one) == 1 && len(two) == 1
 	}, 30*time.Second, 200*time.Millisecond, "loki did not detect one pattern")
-	require.Equal(t, one, two)
-	got := patterns(l.get(t, path, args...))
-	require.Len(t, got, 1)
-	require.Equal(t, one[0].Pattern, got[0].Pattern)
+	require.Equal(t, one[0].Pattern, two[0].Pattern)
 
-	t.Run("samples are summed", func(t *testing.T) {
-		require.Len(t, got[0].Samples, len(one[0].Samples))
-		for i, s := range one[0].Samples {
-			require.Equal(t, [2]int64{s[0], 2 * s[1]}, got[0].Samples[i])
+	// Counts are summed per pattern and level. Loki before 3.6 returns no level, so next to a
+	// newer Loki its patterns stay separate.
+	counts := func(patterns []pattern) map[string]int64 {
+		out := map[string]int64{}
+		for _, p := range patterns {
+			for _, s := range p.Samples {
+				out[fmt.Sprintf("%s level=%q @%d", p.Pattern, p.Level, s[0])] += s[1]
+			}
 		}
-	})
-	t.Run("level is kept", func(t *testing.T) {
-		require.Equal(t, one[0].Level, got[0].Level)
-	})
+		return out
+	}
+	got := patterns(l.get(t, path, args...))
+	require.Equal(t, counts(append(one, two...)), counts(got))
+	if one[0].Level == two[0].Level {
+		require.Len(t, got, 1, "the same pattern was not merged")
+	}
 }
 
 func TestContentType(t *testing.T) {

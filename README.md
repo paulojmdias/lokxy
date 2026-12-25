@@ -70,6 +70,9 @@ make test              # unit tests
 make integration-test  # smoke tests against a running Lokxy (LOKXY_ADDR)
 make e2e-test          # Lokxy binary against two real Loki containers
 make e2e-k8s-test      # Helm chart on a temporary kind cluster
+
+E2E_LOKI=3.6 make e2e-test          # Another Loki version, or "latest"
+E2E_LOKI="3.5 3.7" make e2e-test    # Two versions behind one Lokxy
 ```
 
 Both e2e suites need Docker. `make e2e-k8s-test` also needs kind, helm and kubectl.

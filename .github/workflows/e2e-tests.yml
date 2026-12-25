@@ -1,6 +1,6 @@
 name: E2E Tests
 
-# Called by ci.yml, so its required check covers this one.
+# Called by ci.yml, so its required check covers this one, and by e2e-nightly.yml.
 on:
   workflow_call:
 
@@ -9,12 +9,24 @@ permissions:
 
 jobs:
   e2e-containers:
-    name: Binary and containers
+    name: Loki ${{ matrix.loki }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Pull requests run one version. The full list runs nightly, on the release PR, and on
+        # Dependabot's image updates, which merge on their own once CI passes. "3.5 3.7" puts both
+        # behind one lokxy. Keep the list in sync with test/e2e/loki and docs/install.md.
+        loki: >-
+          ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+          || startsWith(github.head_ref, 'release-please--') || startsWith(github.head_ref, 'dependabot/docker/'))
+          && '["3.5", "3.6", "3.7", "latest", "3.5 3.7"]' || '["3.7"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-go
       - run: make e2e-test
+        env:
+          E2E_LOKI: ${{ matrix.loki }}
 
   e2e-k8s:
     name: Helm chart on kind

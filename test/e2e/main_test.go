@@ -34,7 +34,8 @@ import (
 )
 
 const (
-	lokiImage = "grafana/loki:3.7.11"
+	// defaultLoki is the Loki version to test when E2E_LOKI is not set.
+	defaultLoki = "3.7"
 	// deadURL refuses connections.
 	deadURL = "http://127.0.0.1:1"
 )
@@ -53,7 +54,42 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
+// lokiImages returns the images of the two Lokis. E2E_LOKI names a version for
+// both, or one for each: "3.6", "latest" or "3.5 3.7".
+func lokiImages() ([2]string, error) {
+	var images [2]string
+	versions := strings.Fields(os.Getenv("E2E_LOKI"))
+	switch len(versions) {
+	case 0:
+		versions = []string{defaultLoki, defaultLoki}
+	case 1:
+		versions = append(versions, versions[0])
+	case 2:
+	default:
+		return images, fmt.Errorf("E2E_LOKI has %d versions, want one or two", len(versions))
+	}
+	for i, version := range versions {
+		if version == "latest" {
+			images[i] = "grafana/loki:latest"
+			continue
+		}
+		// A Dockerfile per minor lets Dependabot update each pin on its own.
+		pin, err := os.ReadFile(filepath.Join("loki", version, "Dockerfile"))
+		if err != nil {
+			return images, fmt.Errorf("no pinned image for Loki %q: %w", version, err)
+		}
+		images[i] = strings.TrimSpace(strings.TrimPrefix(string(pin), "FROM "))
+	}
+	return images, nil
+}
+
 func runSuite(m *testing.M) (int, error) {
+	images, err := lokiImages()
+	if err != nil {
+		return 0, err
+	}
+	log.Printf("testing against %s and %s", images[0], images[1])
+
 	dir, err := os.MkdirTemp("", "lokxy-e2e")
 	if err != nil {
 		return 0, err
@@ -76,7 +112,7 @@ func runSuite(m *testing.M) (int, error) {
 	for i := range containers {
 		wg.Go(func() {
 			c, err := testcontainers.Run(
-				ctx, lokiImage,
+				ctx, images[i],
 				testcontainers.WithExposedPorts("3100/tcp"),
 				testcontainers.WithFiles(testcontainers.ContainerFile{
 					HostFilePath:      filepath.Join("testdata", "loki.yaml"),
