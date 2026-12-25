@@ -159,35 +159,44 @@ A query can contain several independent stream selectors, for example
 `rate({app="a"}[5m]) / rate({app="b"}[5m])`. `syntax.MatcherGroups(expr)` returns one
 group per selector. **Query conditions and requirements are evaluated per group.** A rule
 whose query conditions match any group fires; a `require_matcher` rule must be satisfied
-by every group it matched. This prevents bypassing a rule by splitting a query across
-selectors.
+by every group it matched. An `allow` rule with query conditions is the exception: it fires
+only when **every** group matches. This prevents bypassing a rule by splitting a query
+across selectors.
 
 A query with **zero** selector groups (for example `vector(1)` or `vector(1)+vector(1)`)
 reads no logs. Query conditions never match it, including `empty_selector`. Rules that
 only have header or query-tag conditions still apply.
 
-For `/series`, every `match[]` value is parsed separately and its groups are pooled; all
-of them must pass.
+For `/series`, every `match[]` and `match` value is parsed separately and its groups are
+pooled; all of them must pass. Repeated values are evaluated once, as Loki deduplicates them.
 
 ### Evaluation model
 
 Rules are evaluated in a **single pass, top to bottom, in declaration order**:
 
 ```
+if the request's parse cost is over budget:   # see "Parse errors"
+  -> HTTP 400, whatever the rules and on_parse_error say
+
 violations  = []   # (rule, enforcement, message)
 injections  = []
+accepted    = false
 for each rule in declaration order:
   if the request's endpoint is not in rule.endpoints: continue
   if rule.when does not match: continue
   switch rule.action:
-    allow           -> stop evaluating further rules
+    allow           -> if the rule matched only some groups: continue (it did not fire)
+                       accepted = true; stop evaluating further rules
     block           -> record violation
                        if enforcement == enforce: stop evaluating further rules
     require_matcher -> for each group the rule matched, check rule.require;
                        record one violation listing every missing label
+                       if none is missing, the rule matched every group (at least one)
+                       and each group stays within rule.when: accepted = true
     inject_matcher  -> record injection (applied after evaluation)
 
-if no rule matched at all and default_action == block:
+if not accepted, the query parsed, the endpoint is in the default endpoint set,
+default_action == block, and the request is not a query without selectors (vector(1)):
   record violation(default_reason, enforce)
 
 if any violation has enforcement == enforce:
@@ -209,6 +218,16 @@ Properties:
    one response, not through trial and error.
 5. **Decisions use the original query.** Injections are applied after evaluation, so an
    injected matcher can never satisfy a requirement.
+6. **Only a full pass suppresses `default_action: block`.** That means an `allow` that
+   fired, or a satisfied `require_matcher` that matched every group and keeps each one
+   inside its `when` the way an `allow` must (see "Conditions"): with `when` on
+   `service: [payments]`, `{service="payments", namespace="p"}` is accepted, while
+   `{service=~".+", namespace="p"}` passes the rule but is still default-blocked. Violations, including
+   `warn` ones, do not. If two `require_matcher` rules each cover a different selector of
+   one query, the default still blocks it. A query with no selector (`vector(1)`) reads no
+   logs, so the default does not apply to it. A request with no query at all is still
+   default-blocked, even when an unconditional `require_matcher` matches it: zero groups
+   means nothing was checked, and Loki would reject the request anyway.
 
 #### Alternative considered: grouped evaluation
 
@@ -230,15 +249,25 @@ list must match (AND). To express OR, write several rules.
 | `regex` | RE2 pattern, fully anchored, as an alternative to `values` |
 | `types` | `query` only: restrict to matcher types (`=`, `!=`, `=~`, `!~`); empty means any |
 | `absent` | `query` only: matches when the group has no matcher on `name` |
-| `empty_selector` | `query` only: matches when every matcher in the group is a catch-all |
+| `empty_selector` | `query` only: matches when no matcher in the group narrows it (see below) |
 
-**Query conditions.** For each matcher `m` on label `name` in a group, with a type allowed
-by `types`:
+**Query conditions.** For each group, `types` decides whether the label is eligible: the
+group needs at least one matcher on `name` of an allowed type. Then, for each matcher on
+`name`:
 
-- With `values`: the condition matches if `m.Matches(v)` is true for any `v`. This uses
-  Loki's own matcher semantics, including regex anchoring, so `service=~"pay.*"` matches
-  `values: ["payments"]`. Negative matchers follow the same logic: `service!="checkout"`
-  matches `values: ["payments"]`, because that query does select the payments streams.
+- With `values`: the condition matches if some `v` is accepted by **every** matcher in the
+  group on `name`, whatever its type (`m.Matches(v)`), so `types` never hides an exclusion. This uses Loki's own matcher semantics, including regex
+  anchoring, so `service=~"pay.*"` matches `values: ["payments"]`. Negative matchers follow
+  the same logic: `service!="checkout"` matches `values: ["payments"]`, because that query
+  does select the payments streams, while `service=~"pay.*", service!="payments"` does not.
+  **`allow` rules are stricter:** overlap would let `{service=~".+"}` use an `allow` written
+  for `service: payments` and skip every later rule. For `allow`, a group matches only if it
+  has a `=` matcher on `name` with a listed value, or a `=~` matcher made only of listed
+  literals (`payments|payments-worker`).
+  The same containment decides whether a satisfied `require_matcher` suppresses
+  `default_action: block`. There it extends to `regex` conditions (a `=` value or `=~`
+  literals that match the pattern) and to name-only conditions (a non-empty `=` value or
+  `=~` literals).
 - With `regex`: the pattern is tested against the matcher's value string (the literal for
   `=`/`!=`, the pattern text for `=~`/`!~`).
 - With neither: any matcher on `name` matches.
@@ -246,9 +275,16 @@ by `types`:
 Matchers are compiled once per rule when the config loads. Per request, only the user's
 matchers are built (by the parser).
 
-**Catch-all matchers** are `=~".*"`, `=~".+"`, `=~".*?"`, `=~".+?"`, `!=""` and `!~""`.
-`empty_selector` matches a group that is literally `{}` or contains only catch-all
-matchers. This is a heuristic, not general regex equivalence (see
+**Catch-all matchers** are `!=""`, `!~""`, and any `=~` that matches one of two probe values
+no real stream carries, chosen to hold no readable word: `"\x00\x7f"` and `"qzx0jvq9wkz"`.
+That covers `.*`, `.+`, `(.+)`,
+`.{1,}`, `[\s\S]+`, `\S+`, `\w+` and `[a-z0-9-]+`, while `prod-.+` and `.*lokxy.*` still narrow. The same
+test applies to `empty_selector` and to requirements.
+`empty_selector` matches a group with no matcher that narrows it. Only a positive matcher
+(`=`, `=~`) that is not a catch-all and does not accept the empty string narrows. Catch-alls,
+matchers accepting `""` (`foo=""`, `foo=~"a*"`) and every negative matcher (`!=`, `!~`) do
+not: they read every stream or only exclude from all of them. So `{}`,
+`{app=~".+", foo!="x"}` and `{app!="x"}` match, while `{app="x", foo!="y"}` does not. This is a heuristic, not general regex equivalence (see
 [Known limitations](#known-limitations)).
 
 **Header conditions** compare against request headers. Names are case-insensitive
@@ -273,6 +309,12 @@ constrain:
 
 Without `allow_catch_all: false`, `{service="payments", namespace=~".+"}` would satisfy
 "require namespace" while scanning every namespace.
+
+A matcher that accepts the empty string (`namespace=""`, `namespace=~"a*"`) never satisfies a
+requirement either: it does not narrow the query, and Loki only filters on it after fetching
+chunks. This applies to positive matchers (`=`, `=~`) only; a negative matcher such as
+`namespace!="x"` is judged by `types` alone, so it satisfies a requirement that lists `!=`.
+(With `allow_catch_all: true`, catch-all matchers still count.)
 
 ### Injections (`inject`)
 
@@ -308,7 +350,7 @@ opt into rejection per rule. `allow` and `inject_matcher` ignore `enforcement`.
 ```
 
 Each line starts with the rule name, then `reason`, then for `require_matcher` the
-missing labels, then `docs_url` when set.
+missing labels in `require` order, then `docs_url` when set.
 
 **Warnings** are added to the `warnings[]` field of the merged response, using the same
 path as downgraded server-group errors, so Grafana shows them above the results:
@@ -334,12 +376,12 @@ defaults to the endpoints that return log content or run arbitrary queries:
 | `/loki/api/v1/query` | `query` | yes |
 | `/loki/api/v1/query_range` | `query` | yes |
 | `/loki/api/v1/tail` | `query` | yes |
-| `/loki/api/v1/series` | `match[]` (repeatable) | yes |
+| `/loki/api/v1/series` | `match[]` or `match` (repeatable) | yes |
 | `/loki/api/v1/index/stats` | `query` | yes |
 | `/loki/api/v1/index/volume` | `query` | no |
 | `/loki/api/v1/index/volume_range` | `query` | no |
 | `/loki/api/v1/patterns` | `query` | no |
-| `/loki/api/v1/detected_labels` | `query` | no |
+| `/loki/api/v1/detected_labels` | `query` (optional) | no |
 | `/loki/api/v1/detected_fields` | `query` | no |
 | `/loki/api/v1/detected_field/{name}/values` | `query` | no |
 | `/loki/api/v1/labels` | `query` (optional) | no |
@@ -354,7 +396,18 @@ counts will not match the logs it then shows. Inject rules should usually list t
 metadata endpoints too.
 
 When an endpoint's query parameter is missing (for example `/labels` without `query`),
-query conditions do not match. Header and query-tag conditions still do.
+query conditions do not match. The exceptions are `/series`, `/labels`,
+`/label/{name}/values` and `/detected_labels`: Loki reads a call with no `match` or `query` as every stream, so
+Lokxy evaluates it as `{}` and `empty_selector` or a requirement fires. Header and query-tag
+conditions still apply either way.
+
+Absent and explicitly empty differ, as in Loki. On the optional endpoints above, an empty
+`query` also means every stream. Elsewhere an absent `query` is not evaluated, but an
+explicitly empty one (`?query=`, or an empty `match[]` value on `/series`) is kept: Loki
+parses it and fails, so Lokxy treats it as a parse error and `on_parse_error` applies.
+
+If `query` is repeated, only the first value is evaluated, with POST body values ahead of
+URL values. That is the one Loki runs. `/series` evaluates every value.
 
 `endpoints` only accepts the route patterns above; unknown values fail validation.
 
@@ -370,15 +423,53 @@ model, such as `/prometheus/api/v1/*` or future Loki APIs. The top-level
 
 ### Parse errors
 
-A query that Lokxy cannot parse is handled by `on_parse_error`:
+A query that Lokxy cannot parse is handled by `on_parse_error`. Lokxy parses a query only
+when it is needed: an applicable rule has a query condition or is a `require_matcher`,
+`on_parse_error` is `block`, or `default_action` is `block` on a default endpoint (it only
+applies to queries that parse, so a malformed query gets the same outcome whether or not a
+rule reads that endpoint). A request whose endpoint no rule reads is forwarded without
+parsing, because parsing dominates the cost of an evaluation.
 
-- `allow` (default): forward without evaluation, log a warning, count it in metrics.
-  Lokxy's vendored parser can be older than the backends' Loki, and a guardrail must not
-  break valid queries that use new syntax.
-- `block`: reject with HTTP 400 and the parser's error.
+- `allow` (default): forward, log a warning, count it in metrics. Lokxy's vendored parser
+  can be older than the backends' Loki, and a guardrail must not break valid queries that
+  use new syntax. The query is not evaluated: query conditions never match and
+  `default_action` is not applied. Rules with only `header` or `query_tag` conditions
+  still run, so an enforced header `block` still rejects a query that fails to parse.
+- `block`: reject with HTTP 400 and the parser's error. This is an implicit last rule: the
+  rules above still run, so an `allow` placed first (an escape hatch) bypasses it, and an
+  enforced `block` that fires earlier ends evaluation before it.
 
 Queries over Loki's 128 KB parser limit fail to parse in Lokxy and would also be rejected
 by Loki, so they need no special handling.
+
+Within that limit, parsing can still be expensive in two ways:
+
+- **Loki's lexer is quadratic** in one case: an identifier spelled like a function (`rate`,
+  `count`, `bytes`, `ip`, ...) that is not followed by `(`, `by` or `without` makes it read
+  to the end of the query. Each one costs about the square of the bytes after it, so a
+  selector with 2,000 labels named `rate` (18 KB) takes about 90 seconds to parse, and a
+  single `| duration > 10s` before a 120 KB regex alternation takes about 4 seconds. After
+  a number, Loki takes the duration or bytes units and lexes the rest as an identifier, so
+  `rate` written straight after `5m` costs the same as a bare `rate`.
+- **Regexes are compiled while parsing**, and counted repetitions expand: 1,000 matchers
+  `=~"(error|warn|info|debug|trace){500}"` (40 KB) take 390 ms and allocate 3.2 GB; 500
+  of them peak at about 460 MB of heap and keep 280 MB while the query is held.
+
+Before parsing, Lokxy estimates the cost in one linear pass. It follows Loki's scanner on
+strings, char literals and comments, and errs high where they differ. It charges a fixed
+cost per selector, a cost per byte, the lexer's quadratic term, and the expanded size of
+every string that may be compiled as a regex, with weights measured against Loki's
+parser. A string after `=` (`=`, `!=`, `|=`, `==`) is a literal and is not charged as a
+regex. Regexes are weighted for memory, not only CPU: the regex term alone caps a request
+at about one million expanded units, about 60 MB of heap. The budget (about
+300 ms of parsing) is per request: every selector of a `/series` call is checked against the shared
+budget before any of them is parsed, so a malformed first selector cannot hide a costly
+one. A request over budget is always rejected, before any rule runs. It is not treated as a parse error:
+with `on_parse_error: allow`, that would forward it past every query rule, and every
+backend would pay the same cost. In practice, one uncalled function name fits with up to
+about 30 KB of query after it, about 60 matchers like the one above fit, and a 100 KB
+query with neither uses well under a tenth of the budget. Moving such filters to the end
+of the query (`|~ "long regex" | duration > 10s`) makes them cheap.
 
 ### Header trust
 
@@ -390,7 +481,11 @@ are trivially bypassed. `X-Query-Tags` is set by clients and must never be used 
 `allow` condition for anything security-relevant; use it to target or exempt traffic for
 convenience only.
 
-`X-Scope-OrgID` is a natural tenant key, under the same trust caveat.
+`X-Scope-OrgID` is a natural tenant key, under the same trust caveat. Header values are
+compared exactly, and with multi-tenant queries enabled Loki reads `X-Scope-OrgID: prod|dev`
+as both tenants, so `values: [prod]` does not match it. To target a tenant wherever it
+appears, use `regex: '(.*\|)?prod(\|.*)?'`. To forbid multi-tenant queries, block
+`regex: '.*\|.*'`.
 
 ## Configuration
 
@@ -399,7 +494,8 @@ Policies live in the existing `config.yaml` under `query_policies`:
 ```yaml
 query_policies:
   enabled: true
-  default_action: allow      # allow | block: applies when no rule matched
+  default_action: allow      # allow | block: applies when no rule accepted the query, only on the
+                             # default endpoint set (metadata endpoints are never default-blocked)
   default_reason: ""         # message when default_action is block;
                              # defaults to "Query rejected by default policy"
   on_parse_error: allow      # allow | block
@@ -508,12 +604,45 @@ Validation runs inside `config.Validate()`, so it applies to startup, `/-/reload
 `-config.watch` alike. An invalid policy fails the load or reload and the previous
 snapshot stays active. Checks:
 
-- Rule names are present and unique.
+- Unknown keys anywhere in `query_policies` are rejected, even under a non-strict YAML
+  loader, so a misspelled `when` cannot turn an `allow` rule into allow-everything.
+- Rule names are present and unique. Condition and requirement names are not blank and have
+  no surrounding whitespace, since such a name can never equal a real label, header or tag
+  and the rule would silently never match.
 - `action`, `enforcement`, `source`, `types`, `default_action`, `on_parse_error` and
   `unrouted_paths` have valid values.
-- `regex` values and injected `=~`/`!~` values compile.
+- `regex` values and injected `=~`/`!~` values compile, both alone and fully anchored
+  (`^(?:...)$`). Alone rejects a stray `)` that anchoring would balance (`foo)|(bar`);
+  anchored rejects a `\Q` without a closing `\E`, which would swallow the anchor.
 - `values` and `regex` are not both set; `empty_selector` is not combined with other
   query fields; `types`, `absent` and `empty_selector` are only used with `source: query`.
+- Query conditions of `allow` rules use `values`, `absent` or `empty_selector`; `regex` or a
+  bare `name` would also match broader selectors and skip every later rule. `absent` in an
+  `allow` rule needs another query condition with `values`, since `absent` alone also fires
+  on `{}` and `{app=~".+"}`. A `values` condition in an `allow` rule whose `types` lists
+  only `!=`/`!~` is rejected: negative matchers never stay within `values`, so the rule could
+  never fire. `values` in an `allow` rule cannot include `""`: `team=""` selects streams
+  without `team`, so `{team="", app=~".+"}` would skip every later rule.
+- Header conditions on `Host` or `Transfer-Encoding` are rejected: Go's HTTP server moves
+  them out of the request headers, so the condition could never match.
+- Names and values that no request can carry are rejected, since the rule would silently
+  never match:
+  - a query or requirement label name that Loki's parser does not accept in a selector
+    (`{name=""}`): anything but a letter or `_` followed by letters, digits or `_`, and
+    reserved words such as `json`, `by`, `on` or `pattern`, in any case;
+  - a header name outside the HTTP token grammar;
+  - a `query_tag` name containing `,` or `=`, or a value containing `,` (the
+    `X-Query-Tags` separators);
+  - header or tag values with surrounding whitespace (trimmed on the way in).
+- A key is either omitted, and gets its documented default, or says something. Every key
+  rejects null, every list rejects an empty list and null entries (which YAML would drop),
+  and `regex`, `source`, `enforcement`, `default_action`, `on_parse_error` and
+  `unrouted_paths` reject an empty string. Otherwise `when: []` or `when: [null]` would
+  silently make an `allow` rule unconditional, `values: []` would turn a header condition
+  into a presence check, `endpoints: []` would fall back to the default set, `absent: ~`
+  would become `false`, and `enforcement: ""` would become `warn`. `rules` and
+  `log_headers` may be null or empty. Marshalling omits empty fields, so a loaded config
+  round-trips.
 - `require` is set only, and always, on `require_matcher`; `inject` likewise for
   `inject_matcher`.
 - `endpoints` only contains known route patterns.
@@ -582,6 +711,9 @@ sensitive strings.
 
 #### Phase 1: `allow`, `block`, `require_matcher`
 
+> **Status:** the engine in `pkg/policy` is implemented, but nothing calls it yet. The config and proxy
+> wiring, metrics, logs, traces and CLI flags are still to come, so `query_policies` has no effect.
+
 Everything needed to roll out guardrails safely:
 
 - Config structs, validation (rejecting `inject_matcher`), reload integration through
@@ -630,11 +762,20 @@ Everything needed to roll out guardrails safely:
   such as `2.5KiB` through `String()`. Only queries that an injection actually changes are
   re-serialized, which limits exposure to metric queries that contain byte literals and
   get a matcher injected.
-- **`empty_selector` is a heuristic.** It catches common catch-all patterns, not regex
-  equivalence in general: `=~"[\\s\\S]*"` is not detected. Operators can add `block`
-  rules with `regex` conditions for such patterns.
+- **Catch-all detection is a heuristic**, for both `empty_selector` and requirements. A
+  regex that misses both probe values but still matches nearly everything, such as
+  `=~"[^q\\x00].*"`, is not detected. Operators can add `block` rules with `regex`
+  conditions for such patterns.
 - **Parser version skew.** Lokxy's vendored parser can lag the backends. With
   `on_parse_error: allow`, queries using newer syntax are forwarded unevaluated.
+- **The parse-cost guard mirrors Loki's parser.** It copies Loki's table of function names;
+  a function added in a newer Loki is not counted until the table is updated. Its weights
+  were measured on one laptop with Loki v3.7.9, so the budget is about 300 ms there, not
+  everywhere. It runs only
+  when Lokxy parses the query, that is when a rule or setting needs it; otherwise a costly
+  query is forwarded and each backend Loki parses it at full cost. A long query with an
+  uncalled function name early on (see "Parse errors") is rejected even if it is
+  legitimate.
 - **Unrouted paths bypass policies** unless `unrouted_paths: block`.
 - **Header conditions are only as trustworthy as the proxy in front of Lokxy.**
 - **Warnings in the response body** are limited to `/query` and `/query_range`; other
