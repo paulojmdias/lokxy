@@ -34,9 +34,19 @@ curl -G http://localhost:3100/loki/api/v1/query_range \
 
 ### Other paths
 
-Lokxy sends any other path to every backend too, but returns only the first response. That includes
-writes: a push to `/loki/api/v1/push` would reach all the backends. Lokxy is made for queries, so send
-your logs straight to each Loki.
+Lokxy is read-only. It treats any other path like this:
+
+| Request | Response |
+|---|---|
+| `GET` or `HEAD` under `/loki/api/v1/`, `/prometheus/api/v1/` or `/api/prom/`, such as `/loki/api/v1/rules` | Sent to every backend, and Lokxy returns the first response |
+| Other methods on those paths, such as a push, a log deletion or a change to a rule | `405` |
+| Any other path, such as `/metrics` or `/config` | `404` |
+
+Send logs, deletions and rule changes straight to each Loki. The metrics of Lokxy are on
+[their own port](metrics.md).
+
+> Before v0.10.0, Lokxy sends all of these to every backend, including writes. If you use an older
+> version, only let trusted clients reach it.
 
 ## Live tail
 

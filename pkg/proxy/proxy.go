@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -254,6 +255,10 @@ func buildState(config *cfg.Config, logger log.Logger) (*proxyState, error) {
 	return &proxyState{config: config, clients: clients}, nil
 }
 
+// readPrefixes are the Loki paths that are forwarded without a route of their own.
+// A GET only reads there, which is not true for every other path of Loki.
+var readPrefixes = []string{"/loki/api/v1/", "/prometheus/api/v1/", "/api/prom/"}
+
 // Handler returns the proxy's request handler. The routes are fixed; the
 // configuration backing them is read from the current snapshot per request.
 func (p *Proxy) Handler() func(http.ResponseWriter, *http.Request) {
@@ -323,6 +328,17 @@ func (p *Proxy) Handler() func(http.ResponseWriter, *http.Request) {
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		span := trace.SpanFromContext(r.Context())
 		span.SetAttributes(attribute.String("proxy.route_type", "first_response"))
+		if !slices.ContainsFunc(readPrefixes, func(prefix string) bool { return strings.HasPrefix(r.URL.Path, prefix) }) {
+			level.Warn(logger).Log("msg", "Refused a path that is not part of the query API", "method", r.Method, "path", r.URL.Path)
+			http.Error(w, "not found: lokxy only serves the Loki query API", http.StatusNotFound)
+			return
+		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			level.Warn(logger).Log("msg", "Refused a write", "method", r.Method, "path", r.URL.Path)
+			w.Header().Set("Allow", "GET, HEAD")
+			http.Error(w, "method not allowed: lokxy is read-only, send writes to each Loki", http.StatusMethodNotAllowed)
+			return
+		}
 		level.Warn(logger).Log("msg", "No route matched, returning first response only")
 		p.fanoutRequest(w, r, forwardFirstResponse)
 	})
@@ -341,6 +357,13 @@ func (p *Proxy) Handler() func(http.ResponseWriter, *http.Request) {
 		)
 
 		level.Info(logger).Log("msg", "Handling request", "method", method, "path", path, "query", r.URL.RawQuery)
+
+		// The mux does not resolve encoded slashes such as "..%2f", but a backend does.
+		if slices.Contains(strings.Split(path, "/"), "..") {
+			level.Warn(logger).Log("msg", "Refused a path with a .. segment", "method", method, "path", path)
+			http.Error(w, "invalid path", http.StatusBadRequest)
+			return
+		}
 
 		mux.ServeHTTP(w, r.WithContext(ctx))
 	}
@@ -455,7 +478,7 @@ func (p *Proxy) fanoutRequest(w http.ResponseWriter, r *http.Request, fn transfo
 				})
 			}
 
-			targetURL := instance.URL + r.URL.Path
+			targetURL := instance.URL + r.URL.EscapedPath()
 			if r.URL.RawQuery != "" {
 				targetURL += "?" + r.URL.RawQuery
 			}

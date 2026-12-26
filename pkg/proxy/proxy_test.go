@@ -178,7 +178,7 @@ func TestProxy_UnknownPath_ForwardsFirstResponseWithGzipBody(t *testing.T) {
 	gz := mkGzip(plain)
 
 	s1 := mkUpstreamServer(t, map[string]http.HandlerFunc{
-		"/unknown": func(w http.ResponseWriter, _ *http.Request) {
+		"/loki/api/v1/status/buildinfo": func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("Content-Encoding", "gzip")
 			w.WriteHeader(http.StatusOK)
@@ -189,11 +189,71 @@ func TestProxy_UnknownPath_ForwardsFirstResponseWithGzipBody(t *testing.T) {
 
 	config := mkConfig(s1.URL)
 	rr := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/unknown", nil)
+	req := httptest.NewRequest(http.MethodGet, "/loki/api/v1/status/buildinfo", nil)
 
 	mustMux(t, logger, config).ServeHTTP(rr, req)
 	require.Equal(t, http.StatusOK, rr.Code)
 	require.JSONEq(t, string(plain), rr.Body.String())
+}
+
+func TestProxy_OnlyForwardsReads(t *testing.T) {
+	var got []string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.Method+" "+r.URL.EscapedPath())
+		_, _ = io.WriteString(w, `{"status":"success","data":[]}`)
+	}))
+	defer upstream.Close()
+	mux := mustMux(t, log.NewNopLogger(), mkConfig(upstream.URL))
+
+	for _, tt := range []struct {
+		method, path string
+		want         int
+	}{
+		// Merged endpoints.
+		{http.MethodPost, "/loki/api/v1/query_range", http.StatusOK},
+		{http.MethodPost, "/loki/api/v1/labels", http.StatusOK},
+		{http.MethodGet, "/loki/api/v1/label/a..b/values", http.StatusOK},
+		{http.MethodGet, "/loki/api/v1/label/%252e%252e/values", http.StatusOK},
+		// Other reads.
+		{http.MethodGet, "/loki/api/v1/status/buildinfo", http.StatusOK},
+		{http.MethodHead, "/loki/api/v1/status/buildinfo", http.StatusOK},
+		{http.MethodGet, "/loki/api/v1/rules", http.StatusOK},
+		{http.MethodGet, "/prometheus/api/v1/rules", http.StatusOK},
+		{http.MethodGet, "/api/prom/rules", http.StatusOK},
+		// Writes.
+		{http.MethodPost, "/loki/api/v1/push", http.StatusMethodNotAllowed},
+		{http.MethodPost, "/api/prom/push", http.StatusMethodNotAllowed},
+		{http.MethodPut, "/loki/api/v1/delete", http.StatusMethodNotAllowed},
+		{http.MethodDelete, "/loki/api/v1/rules/ns/group", http.StatusMethodNotAllowed},
+		{"get", "/loki/api/v1/rules", http.StatusMethodNotAllowed},
+		// Everything else.
+		{http.MethodPost, "/otlp/v1/logs", http.StatusNotFound},
+		{http.MethodGet, "/metrics", http.StatusNotFound},
+		{http.MethodGet, "/config", http.StatusNotFound},
+		{http.MethodGet, "/", http.StatusNotFound},
+		{http.MethodGet, "/LOKI/api/v1/rules", http.StatusNotFound},
+		// Paths that a backend would resolve to another one.
+		{http.MethodGet, "/loki/api/v1/..%2f..%2f..%2fconfig", http.StatusBadRequest},
+		{http.MethodGet, "/loki/api/v1/%2e%2e/%2E%2E/%2e%2e/config", http.StatusBadRequest},
+		{http.MethodGet, "/loki/api/v1/label/..%2f..%2f..%2f..%2fconfig%3f/values", http.StatusBadRequest},
+		{http.MethodGet, "/loki/api/v1/detected_field/..%2f..%2f..%2f..%2fconfig%3f/values", http.StatusBadRequest},
+	} {
+		t.Run(tt.method+" "+tt.path, func(t *testing.T) {
+			got = nil
+			rr := httptest.NewRecorder()
+			mux.ServeHTTP(rr, httptest.NewRequest(tt.method, tt.path, nil))
+
+			require.Equal(t, tt.want, rr.Code)
+			if tt.want == http.StatusOK {
+				require.Equal(t, []string{tt.method + " " + tt.path}, got, "the backend must get the same path")
+			} else {
+				require.Empty(t, got, "a refused request must not reach a backend")
+			}
+			if tt.want == http.StatusMethodNotAllowed {
+				require.Equal(t, "GET, HEAD", rr.Header().Get("Allow"))
+			}
+		})
+	}
 }
 
 func TestProxy_FanOut_POSTBodyReused(t *testing.T) {
@@ -473,7 +533,7 @@ func TestProxy_NoHealthyUpstreams_Returns502(t *testing.T) {
 	cfg := mkConfig("http://127.0.0.1:1") // Port 1 is unlikely to be listening
 	rr := httptest.NewRecorder()
 	// Use a path that falls through to forwardFirstResponse
-	req := httptest.NewRequest(http.MethodGet, "/some/unknown/path", nil)
+	req := httptest.NewRequest(http.MethodGet, "/loki/api/v1/status/buildinfo", nil)
 
 	mustMux(t, logger, cfg).ServeHTTP(rr, req)
 
