@@ -105,6 +105,17 @@ func (r *reloader) Reload(ctx context.Context) error {
 	return nil
 }
 
+// newServer returns a server that drops clients that are slow to send their
+// headers and closes idle connections. It sets no write timeout, which would
+// cut slow queries.
+func newServer(handler http.Handler) *http.Server {
+	return &http.Server{
+		Handler:           handler,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       15 * time.Minute, // longer than most clients and load balancers keep idle connections, so they close first
+	}
+}
+
 func run(ctx context.Context, logger kitlog.Logger, cfg *config.Config, opts runOptions) error {
 	// Startup log
 	level.Info(logger).Log("msg", "Starting lokxy", "version", Version, "revision", Revision)
@@ -164,7 +175,7 @@ func run(ctx context.Context, logger kitlog.Logger, cfg *config.Config, opts run
 
 	eg, ctx := errgroup.WithContext(ctx)
 	// Set up Prometheus metrics server
-	metricsServer := &http.Server{Handler: metrics.NewServeMux()}
+	metricsServer := newServer(metrics.NewServeMux())
 
 	// Start the metrics server
 	eg.Go(func() error {
@@ -203,7 +214,7 @@ func run(ctx context.Context, logger kitlog.Logger, cfg *config.Config, opts run
 
 	// Set up Lokxy proxy server
 	reload := func() error { return rl.Reload(ctx) }
-	proxyServer := &http.Server{Handler: traces.HTTPTracesHandler(logger)(proxy.NewServeMux(logger, p, reload, opts.enableLifecycle))}
+	proxyServer := newServer(traces.HTTPTracesHandler(logger)(proxy.NewServeMux(logger, p, reload, opts.enableLifecycle)))
 
 	// Start the proxy HTTP server
 	eg.Go(func() error {

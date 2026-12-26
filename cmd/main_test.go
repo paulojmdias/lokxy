@@ -203,6 +203,16 @@ server_groups:
 	require.NoError(t, err)
 }
 
+func TestNewServer_Timeouts(t *testing.T) {
+	srv := newServer(http.NotFoundHandler())
+
+	require.Equal(t, 10*time.Second, srv.ReadHeaderTimeout)
+	require.Equal(t, 15*time.Minute, srv.IdleTimeout)
+	// These would cut slow queries.
+	require.Zero(t, srv.ReadTimeout)
+	require.Zero(t, srv.WriteTimeout)
+}
+
 func TestRun_ListenerBindFailure(t *testing.T) {
 	// Occupy a port so the second bind attempt fails.
 	ln, err := net.Listen("tcp", "127.0.0.1:0")

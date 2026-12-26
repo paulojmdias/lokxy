@@ -151,4 +151,8 @@ whole response bodies. Your log lines end up in Lokxy's own logs, so use it only
 `--enable-lifecycle` and `--config.watch` require Lokxy v0.10.0 or newer. See
 [reloading](reloading.md).
 
+From v0.10.0, both servers close a connection whose request headers take more than 10 seconds to
+arrive, or that stays idle for 15 minutes. These limits are fixed. Slow queries and
+[live tail](api.md#live-tail) are not affected.
+
 Tracing is set up with [environment variables](tracing.md).
