@@ -21,6 +21,13 @@ import (
 // the gates of the OpenTelemetry Collector.
 var Registry = featuregate.NewRegistry()
 
+// QueryAwareMerge evaluates metric queries across backends, instead of merging
+// the answers without looking at the query.
+var QueryAwareMerge = Registry.MustRegister("query.awareMerge", featuregate.StageAlpha,
+	featuregate.WithRegisterDescription("Merge metric queries by what they calculate"),
+	featuregate.WithRegisterReferenceURL("https://github.com/paulojmdias/lokxy/pull/285"),
+)
+
 // RegisterFlag adds the flag that turns the gates on or off.
 func RegisterFlag(flags *flag.FlagSet, registry *featuregate.Registry) {
 	flags.Func("feature-gates", "Comma-separated list of feature gates to turn on, or off with a - prefix", func(list string) error {

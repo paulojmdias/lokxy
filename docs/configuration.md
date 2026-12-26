@@ -178,4 +178,6 @@ is gone. To try a gate safely, turn it on in one replica and compare.
 When something only works with a gate, its section in these docs starts with a note that names the gate
 and says whether it is on by default.
 
-There are no feature gates yet.
+| Gate | Stage | What it does |
+|---|---|---|
+| `query.awareMerge` | Alpha | [Merges metric queries by what they calculate](overview.md#metric-queries-with-queryawaremerge) |

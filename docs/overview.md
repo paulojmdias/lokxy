@@ -52,9 +52,48 @@ Three things to know:
   can then tell where a line comes from.
 - **Instant metric queries do not add up across backends.** If two backends return a series with the
   same labels, the response has the value of only one of them. A label that differs per backend, kept
-  in the query with `sum by (cluster)`, avoids the overlap.
+  in the query with `sum by (cluster)`, avoids the overlap. The
+  feature gate [`query.awareMerge`](#metric-queries-with-queryawaremerge) changes this.
 - **`limit` applies to each backend.** A log query with `limit=100` over three backends can return up
   to 300 lines.
+
+### Metric queries with query.awareMerge
+
+> **Only with the [feature gate](configuration.md#feature-gates) `query.awareMerge`, which is off by
+> default.** Without it, Lokxy merges metric queries as the table above says.
+
+Without the gate, an average, a ranking or a ratio is wrong when several backends return the same
+series. Turn the gate on to get the result of the query over the logs of all the backends:
+
+```text
+--feature-gates=query.awareMerge
+```
+
+Values in existing panels and alerts can change, so turn it on in one replica first and compare. Do
+not use it if two backends hold the same logs, because metric queries count them twice.
+
+Each backend only has part of the logs, so the answers to a query such as an average or a ranking
+cannot be merged. Lokxy splits the query into parts that can be, such as `sum by (app) (rate(...))`,
+sends them to every backend, merges the answers, and calculates the rest itself.
+
+Some queries need more than one request to each backend. For example, an average over time needs a
+sum and a count, and a standard deviation over time needs three requests.
+
+In these cases the values can be wrong, and the response has a warning that Grafana shows on the
+panel:
+
+- **`quantile_over_time` when two backends return the same series.** The response has the value of
+  one of them. Keep a label that differs per backend, with `by (cluster)`, to get a right value for
+  each one.
+- **A backend refuses a part of the query**, for example `count(count_over_time(...))` over more
+  series than its `max_query_series`. Lokxy then sends the whole query. For series that several
+  backends return, it adds up the values of a range query, and keeps one value of an instant query.
+
+The same happens, without a warning, for queries over 2 KB. Strings of more than 64 characters, such
+as a long list of pods, do not count.
+
+`avg_over_time` with a grouping can differ from a single Loki. When Loki splits that query, it also
+counts the lines that have no value, which makes the average too low. Lokxy does not count them.
 
 ## Inspired by Promxy
 
