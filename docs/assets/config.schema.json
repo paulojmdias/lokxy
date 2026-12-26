@@ -1,0 +1,164 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://lokxy.io/assets/config.schema.json",
+  "title": "Lokxy configuration",
+  "description": "https://lokxy.io/configuration/",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["server_groups"],
+  "properties": {
+    "server_groups": {
+      "description": "The Loki instances to query.",
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/definitions/server_group" }
+    },
+    "logging": {
+      "description": "Lokxy's own logs.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "level": {
+          "description": "debug also logs request headers and whole response bodies.",
+          "type": "string",
+          "enum": ["debug", "info", "warn", "error"],
+          "default": "info"
+        },
+        "format": {
+          "type": "string",
+          "enum": ["json", "logfmt"],
+          "default": "logfmt"
+        }
+      }
+    }
+  },
+  "definitions": {
+    "duration": {
+      "type": "string",
+      "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$",
+      "examples": ["500ms", "30s", "2m"]
+    },
+    "server_group": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "url"],
+      "not": {
+        "description": "ignore_error and downgrade_error cannot both be set.",
+        "required": ["ignore_error", "downgrade_error"],
+        "properties": {
+          "ignore_error": { "const": true },
+          "downgrade_error": { "const": true }
+        }
+      },
+      "properties": {
+        "name": {
+          "description": "Name of the backend in logs, metrics and errors. Must be unique.",
+          "type": "string",
+          "minLength": 1
+        },
+        "url": {
+          "description": "Base URL of the Loki instance, without /loki/api/v1.",
+          "type": "string",
+          "minLength": 1
+        },
+        "timeout": {
+          "description": "Limit in seconds for a whole request to this backend. Without it, there is no limit.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "headers": {
+          "description": "Headers set on every request to this backend.",
+          "type": "object",
+          "additionalProperties": { "type": ["string", "number", "boolean"] }
+        },
+        "ignore_error": {
+          "description": "Leave this backend out of the result when it fails.",
+          "type": "boolean",
+          "default": false
+        },
+        "downgrade_error": {
+          "description": "Leave this backend out of the result when it fails, and report the failure as a warning.",
+          "type": "boolean",
+          "default": false
+        },
+        "http_client_config": { "$ref": "#/definitions/http_client_config" }
+      }
+    },
+    "http_client_config": {
+      "description": "Connection settings.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "dial_timeout": {
+          "description": "Limit for opening a connection. Default: 200ms.",
+          "allOf": [{ "$ref": "#/definitions/duration" }]
+        },
+        "tls_config": { "$ref": "#/definitions/tls_config" },
+        "transport": { "$ref": "#/definitions/transport" }
+      }
+    },
+    "tls_config": {
+      "description": "TLS settings. Mutual TLS needs both cert_file and key_file.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "ca_file": {
+          "description": "CA certificate that verifies the backend. Default: the system CAs.",
+          "type": "string"
+        },
+        "cert_file": {
+          "description": "Client certificate for mutual TLS.",
+          "type": "string"
+        },
+        "key_file": {
+          "description": "Client key for mutual TLS.",
+          "type": "string"
+        },
+        "insecure_skip_verify": {
+          "description": "Skip the check of the backend's certificate. For tests only.",
+          "type": "boolean",
+          "default": false
+        }
+      }
+    },
+    "transport": {
+      "description": "HTTP transport tuning. The defaults suit most setups.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "disable_keep_alives": {
+          "description": "Open a new connection for every request.",
+          "type": "boolean",
+          "default": false
+        },
+        "max_idle_conns": {
+          "description": "Idle connections kept open in total.",
+          "type": "integer",
+          "default": 100
+        },
+        "max_idle_conns_per_host": {
+          "description": "Idle connections kept open per host.",
+          "type": "integer",
+          "default": 20
+        },
+        "idle_conn_timeout": {
+          "description": "How long an idle connection stays open. Default: 90s.",
+          "allOf": [{ "$ref": "#/definitions/duration" }]
+        },
+        "expect_continue_timeout": {
+          "description": "Wait for a 100 Continue response. Default: 1s.",
+          "allOf": [{ "$ref": "#/definitions/duration" }]
+        },
+        "response_header_timeout": {
+          "description": "Wait for the response headers once the request is sent. Default: the value of timeout.",
+          "allOf": [{ "$ref": "#/definitions/duration" }]
+        },
+        "force_attempt_http2": {
+          "description": "Try HTTP/2.",
+          "type": "boolean",
+          "default": true
+        }
+      }
+    }
+  }
+}

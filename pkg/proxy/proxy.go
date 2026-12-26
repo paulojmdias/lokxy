@@ -250,6 +250,9 @@ func buildState(config *cfg.Config, logger log.Logger) (*proxyState, error) {
 			return nil, fmt.Errorf("failed to create HTTP client for server group %q: %w", instance.Name, err)
 		}
 		clients[instance.Name] = client
+		if instance.Timeout == 0 {
+			level.Warn(logger).Log("msg", "Server group has no timeout, a backend that hangs blocks queries", "instance", instance.Name)
+		}
 	}
 	return &proxyState{config: config, clients: clients}, nil
 }

@@ -24,16 +24,19 @@ type TransportConfig struct {
 	ForceAttemptHTTP2     *bool         `yaml:"force_attempt_http2"`
 }
 
+// TLSConfig holds the TLS settings of a backend connection.
+type TLSConfig struct {
+	InsecureSkipVerify bool   `yaml:"insecure_skip_verify"`
+	CAFile             string `yaml:"ca_file"`
+	CertFile           string `yaml:"cert_file"`
+	KeyFile            string `yaml:"key_file"`
+}
+
 // HTTPClientConfig holds the HTTP client settings such as timeouts and TLS configurations
 type HTTPClientConfig struct {
 	DialTimeout time.Duration   `yaml:"dial_timeout"`
 	Transport   TransportConfig `yaml:"transport"`
-	TLSConfig   struct {
-		InsecureSkipVerify bool   `yaml:"insecure_skip_verify"`
-		CAFile             string `yaml:"ca_file"`
-		CertFile           string `yaml:"cert_file"`
-		KeyFile            string `yaml:"key_file"`
-	} `yaml:"tls_config"`
+	TLSConfig   TLSConfig       `yaml:"tls_config"`
 }
 
 // ServerGroup represents a single Loki instance configuration
@@ -68,7 +71,8 @@ type Config struct {
 	Logging      LoggerConfig  `yaml:"logging"`
 }
 
-// LoadConfig loads and parses the YAML configuration file
+// LoadConfig loads and parses the YAML configuration file. Unknown keys are
+// errors, so that a misspelled setting is not silently ignored.
 func LoadConfig(configFile string) (*Config, error) {
 	data, err := os.ReadFile(configFile)
 	if err != nil {
@@ -76,7 +80,7 @@ func LoadConfig(configFile string) (*Config, error) {
 	}
 
 	var config Config
-	err = yaml.Unmarshal(data, &config)
+	err = yaml.Load(data, &config, yaml.WithV3Defaults(), yaml.WithKnownFields())
 	if err != nil {
 		return nil, err
 	}
@@ -95,10 +99,15 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("at least one server group must be configured")
 	}
 
+	seen := make(map[string]int, len(c.ServerGroups))
 	for i, sg := range c.ServerGroups {
 		if sg.Name == "" {
 			return fmt.Errorf("server_groups[%d]: name is required", i)
 		}
+		if first, ok := seen[sg.Name]; ok {
+			return fmt.Errorf("server_groups[%d]: name %q is already used by server_groups[%d]", i, sg.Name, first)
+		}
+		seen[sg.Name] = i
 		if sg.URL == "" {
 			return fmt.Errorf("server_groups[%d]: url is required", i)
 		}
