@@ -44,6 +44,11 @@ type ServerGroup struct {
 	Headers          map[string]string `yaml:"headers"`
 	HTTPClientConfig HTTPClientConfig  `yaml:"http_client_config"` // Add HTTP config
 
+	// RelativeTimeRange and AbsoluteTimeRange say which period this backend has
+	// data for. Queries that read nothing from it are not sent to it.
+	RelativeTimeRange *RelativeTimeRange `yaml:"relative_time_range"`
+	AbsoluteTimeRange *AbsoluteTimeRange `yaml:"absolute_time_range"`
+
 	// IgnoreError makes this server group's response optional: if it fails but
 	// other groups succeed, the overall query still succeeds with partial
 	// results and no warning is surfaced.
@@ -104,6 +109,9 @@ func (c *Config) Validate() error {
 		}
 		if sg.IgnoreError && sg.DowngradeError {
 			return fmt.Errorf("server_groups[%d]: ignore_error and downgrade_error are mutually exclusive", i)
+		}
+		if err := validateTimeRanges(sg.RelativeTimeRange, sg.AbsoluteTimeRange); err != nil {
+			return fmt.Errorf("server_groups[%d]: %w", i, err)
 		}
 	}
 

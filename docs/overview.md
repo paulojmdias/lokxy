@@ -26,12 +26,13 @@ comes back. Your Loki instances do not change, and Lokxy stores no logs.
 1. A client sends a request to Lokxy, for example `/loki/api/v1/query_range`.
 2. Lokxy sends the same path, query string and body to every backend in `server_groups`, at the same
    time. Each backend gets its own [headers](configuration.md#server_groups), such as the tenant
-   ID or credentials.
+   ID or credentials. Backends that
+   [have no data for the time range](configuration.md#skip-backends-by-time) can be left out.
 3. Lokxy waits for all the backends. If a required one fails, the query fails. A backend can be made
    optional: see [partial results](partial-results.md).
 4. Lokxy merges the responses and returns one in the Loki format.
 
-A query is therefore as slow as its slowest backend. Set a `timeout` on each one.
+A query is therefore as slow as the slowest backend it goes to. Set a `timeout` on each one.
 
 ## How results are merged
 
@@ -46,19 +47,21 @@ A query is therefore as slow as its slowest backend. Set a `timeout` on each one
 | Detected labels and detected fields | Union, with cardinalities added up |
 | Patterns | Counts with the same pattern and timestamp are added up |
 
-Three things to know:
+Four things to know:
 
 - **Give each backend a label of its own**, such as `cluster` or `region`, when it ingests logs. You
   can then tell where a line comes from.
 - **Instant metric queries do not add up across backends.** If two backends return a series with the
   same labels, the response has the value of only one of them. A label that differs per backend, kept
   in the query with `sum by (cluster)`, avoids the overlap.
+- **Every query goes to every backend**, unless you
+  [say which period each one has](configuration.md#skip-backends-by-time).
 - **`limit` applies to each backend.** A log query with `limit=100` over three backends can return up
   to 300 lines.
 
 ## Inspired by Promxy
 
 [Promxy](https://github.com/jacksontj/promxy) puts many Prometheus servers behind one endpoint. Lokxy
-brings that idea to logs, and borrows the names `server_groups`, `ignore_error` and
-`downgrade_error`. It is a separate project with its own code. In Lokxy, a server group is one Loki
-URL.
+brings that idea to logs, and borrows the names `server_groups`, `ignore_error`, `downgrade_error`,
+`relative_time_range` and `absolute_time_range`. It is a separate project with its own code. In Lokxy,
+a server group is one Loki URL.

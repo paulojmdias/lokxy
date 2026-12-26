@@ -260,10 +260,12 @@ func (p *Proxy) Handler() func(http.ResponseWriter, *http.Request) {
 	logger := p.logger
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("/loki/api/v1/tail", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc(tailPath, func(w http.ResponseWriter, r *http.Request) {
 		span := trace.SpanFromContext(r.Context())
 		span.SetAttributes(attribute.String("proxy.route_type", "websocket"))
-		handler.HandleTailWebSocket(r.Context(), w, r, p.state.Load().config, logger)
+		config := *p.state.Load().config
+		config.ServerGroups = selectByTime(config.ServerGroups, r, nil, time.Now())
+		handler.HandleTailWebSocket(r.Context(), w, r, &config, logger)
 	})
 
 	mux.HandleFunc("/loki/api/v1/label/{name}/values", func(w http.ResponseWriter, r *http.Request) {
@@ -286,7 +288,7 @@ func (p *Proxy) Handler() func(http.ResponseWriter, *http.Request) {
 	// result with value "2".  Because lokxy fans out to multiple backends the
 	// merge would produce duplicates, so we short-circuit with a static
 	// response when the proxy itself is healthy.
-	mux.HandleFunc("/loki/api/v1/query", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc(queryPath, func(w http.ResponseWriter, r *http.Request) {
 		span := trace.SpanFromContext(r.Context())
 		span.SetAttributes(attribute.String("proxy.route_type", "api_route"))
 
@@ -418,9 +420,12 @@ func (p *Proxy) fanoutRequest(w http.ResponseWriter, r *http.Request, fn transfo
 	softErrs := make(chan softFailure, len(st.config.ServerGroups))
 	ctx := r.Context()
 
+	groups := selectByTime(st.config.ServerGroups, r, bodyBytes, startTime)
+	level.Debug(p.logger).Log("msg", "Selected backends", "selected", len(groups), "configured", len(st.config.ServerGroups))
+
 	// Forward requests using the custom RoundTripper
 	wg, ctx := errgroup.WithContext(ctx)
-	for _, instance := range st.config.ServerGroups {
+	for _, instance := range groups {
 		wg.Go(func() error {
 			// Classify this server group's error-handling policy. A required
 			// group (the default) fails the whole query on error; an optional
