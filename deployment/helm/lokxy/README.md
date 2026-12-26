@@ -17,7 +17,7 @@ You can then run `helm search repo lokxy` to see the charts.
 
 ## Version
 
-![Version: 0.2.1](https://img.shields.io/badge/Version-0.2.1-informational?style=flat-square) ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square) ![AppVersion: v0.9.0](https://img.shields.io/badge/AppVersion-v0.9.0-informational?style=flat-square)
+![Version: 0.2.2](https://img.shields.io/badge/Version-0.2.2-informational?style=flat-square) ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square) ![AppVersion: v0.9.0](https://img.shields.io/badge/AppVersion-v0.9.0-informational?style=flat-square)
 
 Lokxy is a powerful log aggregator for Loki
 
@@ -37,12 +37,12 @@ Kubernetes: `>=1.23.0-0`
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | config | string | `"server_groups:\n  - name: \"Loki 1\"\n    url: \"http://localhost:3100\"\n    timeout: 30\nlogging:\n  level: \"info\"\n  format: \"json\"\n"` | Raw lokxy.yaml config rendered into the ConfigMap or Secret (depending on configStorageType) |
-| configStorageType | string | `"ConfigMap"` | Defines what kind of object stores the configuration, a ConfigMap or a Secret. In order to move sensitive information (such as credentials) from the ConfigMap/Secret to a more secure location (e.g. vault), it is possible to use environment variables in the configuration. Such environment variables can be then stored in a separate Secret and injected via the deployment.extraEnvFrom value. For details about environment injection from a Secret please see [Secrets](https://kubernetes.io/docs/concepts/configuration/secret/#use-case-as-container-environment-variables). |
+| configStorageType | string | `"ConfigMap"` | Defines what kind of object stores the configuration, a ConfigMap or a Secret. With Lokxy v0.10.0 or newer, credentials can stay out of the configuration: write `${NAME}` in a value, and Lokxy replaces it with that environment variable. Store such variables in a separate Secret and inject them via the deployment.extraEnvFrom value. For details about environment injection from a Secret please see [Secrets](https://kubernetes.io/docs/concepts/configuration/secret/#use-case-as-container-environment-variables). |
 | configWatch | object | `{"enabled":false}` | Automatic configuration reload |
 | configWatch.enabled | bool | `false` | Watch the mounted configuration file and reload it automatically when it changes (--config.watch). Works with ConfigMap/Secret updates, which the kubelet propagates to the volume without restarting the pod. |
 | deployment.annotations | object | `{}` | Custom deployment annotations |
 | deployment.command | list | `["/usr/local/bin/lokxy"]` | Command to run in the container |
-| deployment.env | list | `[]` | Environment variables for the container. For example, to export traces and logs to a multi-tenant Tempo over gRPC: env:   - name: OTEL_EXPORTER_OTLP_ENDPOINT     value: http://tempo-distributor.tracing.svc.cluster.local:4317   - name: OTEL_EXPORTER_OTLP_PROTOCOL     value: grpc   - name: OTEL_EXPORTER_OTLP_HEADERS     value: X-Scope-OrgID=my-tenant |
+| deployment.env | list | `[]` | Environment variables for the container. For example, to export traces and logs to a multi-tenant Tempo over gRPC: env:   - name: OTEL_EXPORTER_OTLP_ENDPOINT     value: http://tempo.endpoint   - name: OTEL_EXPORTER_OTLP_PROTOCOL     value: grpc   - name: OTEL_EXPORTER_OTLP_HEADERS     value: X-Scope-OrgID=my-tenant |
 | deployment.extraArgs | list | `[]` | Additional CLI arguments passed to the main container |
 | deployment.extraEnv | list | `[]` | Additional environment variables, appended after `env`. |
 | deployment.extraEnvFrom | list | `[]` | Common source of environment injections to add to all pods directly managed by this chart. For example to inject values from a Secret, use: extraEnvFrom:   - secretRef:       name: mysecret |
