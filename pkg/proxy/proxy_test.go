@@ -557,6 +557,85 @@ func TestProxy_DowngradeError_SurfacesWarning(t *testing.T) {
 	require.Contains(t, body, "downgraded")
 }
 
+// A 200 whose body is not JSON is a failure of that backend, not missing data.
+func TestProxy_UndecodableResponse_IsBackendFailure(t *testing.T) {
+	const html = "<html><body>Log in</body></html>"
+
+	tests := []struct {
+		name        string
+		body        string
+		ignore      bool
+		downgrade   bool
+		wantCode    int
+		wantWarning bool
+	}{
+		{name: "required, HTML", body: html, wantCode: http.StatusBadGateway},
+		{name: "required, truncated JSON", body: streamResultBody[:len(streamResultBody)/2], wantCode: http.StatusBadGateway},
+		{name: "downgraded, HTML", body: html, downgrade: true, wantCode: http.StatusOK, wantWarning: true},
+		{name: "ignored, HTML", body: html, ignore: true, wantCode: http.StatusOK},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			serve := func(body string) *httptest.Server {
+				return mkUpstreamServer(t, map[string]http.HandlerFunc{
+					"/loki/api/v1/query_range": func(w http.ResponseWriter, _ *http.Request) {
+						_, _ = io.WriteString(w, body)
+					},
+				})
+			}
+			s1 := serve(streamResultBody)
+			defer s1.Close()
+			s2 := serve(tt.body)
+			defer s2.Close()
+
+			cfg := mkConfig(s1.URL, s2.URL)
+			cfg.ServerGroups[1].IgnoreError = tt.ignore
+			cfg.ServerGroups[1].DowngradeError = tt.downgrade
+
+			rr := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodGet, "/loki/api/v1/query_range?query={app=\"a\"}", nil)
+			mustMux(t, log.NewNopLogger(), cfg).ServeHTTP(rr, req)
+
+			require.Equal(t, tt.wantCode, rr.Code)
+			require.NotContains(t, rr.Body.String(), "Log in")
+			if tt.wantCode != http.StatusOK {
+				require.Equal(t, "sg2", rr.Header().Get("Failed-Backend"))
+				require.Contains(t, rr.Body.String(), "not valid JSON")
+				return
+			}
+
+			var got struct {
+				Warnings []string `json:"warnings"`
+			}
+			require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &got))
+			require.Contains(t, rr.Body.String(), "hello")
+			if tt.wantWarning {
+				require.Len(t, got.Warnings, 1)
+				require.Contains(t, got.Warnings[0], "sg2")
+			} else {
+				require.Empty(t, got.Warnings)
+			}
+		})
+	}
+}
+
+// Unmatched routes forward the body as is, so it does not have to be JSON.
+func TestProxy_UnknownPath_ForwardsNonJSONBody(t *testing.T) {
+	s := mkUpstreamServer(t, map[string]http.HandlerFunc{
+		"/unknown": func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, "plain text")
+		},
+	})
+	defer s.Close()
+
+	rr := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/unknown", nil)
+	mustMux(t, log.NewNopLogger(), mkConfig(s.URL)).ServeHTTP(rr, req)
+
+	require.Equal(t, http.StatusOK, rr.Code)
+	require.Equal(t, "plain text", rr.Body.String())
+}
+
 // When every contributing group is optional and all fail, forward the last
 // failure instead of returning a misleading empty success.
 func TestProxy_AllOptionalGroupsFail_ForwardsError(t *testing.T) {

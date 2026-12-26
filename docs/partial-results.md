@@ -35,7 +35,8 @@ server_groups:
 
 Setting both options on one backend is a configuration error.
 
-A failure is a connection error, a timeout, or any response outside the 2xx range.
+A failure is a connection error, a timeout, any response outside the 2xx range, or a successful
+response that is not valid JSON, such as the login page of an auth proxy.
 
 ## Which one to use
 
@@ -73,7 +74,7 @@ Partial results need at least one backend that answers.
 ## What an error looks like
 
 When a query fails, Lokxy returns the status code of the failed backend, or `502` if it could not be
-reached. The `Failed-Backend` header names it, and so does the body:
+reached or its response is not valid JSON. The `Failed-Backend` header names it, and so does the body:
 
 ```text
 HTTP/1.1 502 Bad Gateway
