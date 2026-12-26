@@ -14,11 +14,14 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/go-kit/log"
 	"github.com/go-kit/log/level"
+	"github.com/grafana/loki/v3/pkg/loghttp"
+	"github.com/grafana/loki/v3/pkg/logql/syntax"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/metric"
@@ -27,6 +30,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	cfg "github.com/paulojmdias/lokxy/pkg/config"
+	"github.com/paulojmdias/lokxy/pkg/featuregates"
 	"github.com/paulojmdias/lokxy/pkg/o11y/metrics"
 	traces "github.com/paulojmdias/lokxy/pkg/o11y/tracing"
 	"github.com/paulojmdias/lokxy/pkg/proxy/handler"
@@ -202,6 +206,9 @@ type (
 	proxyState struct {
 		config  *cfg.Config
 		clients map[string]*http.Client
+		// jsonOnly has the names of the backends whose protobuf responses
+		// Lokxy cannot decode.
+		jsonOnly sync.Map
 	}
 
 	transformFn func(context.Context, http.ResponseWriter, <-chan *proxyresponse.BackendResponse, []string, log.Logger)
@@ -385,6 +392,20 @@ func forwardFirstResponse(_ context.Context, w http.ResponseWriter, results <-ch
 	}
 }
 
+// isMetricQuery reports whether r is a query that returns numbers. It consumes
+// the body.
+func isMetricQuery(r *http.Request) bool {
+	if r.Pattern != "/loki/api/v1/query" && r.Pattern != "/loki/api/v1/query_range" || r.ParseForm() != nil {
+		return false
+	}
+	expr, err := syntax.ParseExpr(r.Form.Get("query"))
+	if err != nil {
+		return false
+	}
+	_, ok := expr.(syntax.SampleExpr)
+	return ok
+}
+
 func (p *Proxy) fanoutRequest(w http.ResponseWriter, r *http.Request, fn transformFn) {
 	startTime := time.Now()
 
@@ -412,6 +433,7 @@ func (p *Proxy) fanoutRequest(w http.ResponseWriter, r *http.Request, fn transfo
 	bodyReader := func() io.ReadCloser {
 		return io.NopCloser(bytes.NewReader(bodyBytes))
 	}
+	wantProtobuf := featuregates.BackendProtobuf.IsEnabled() && isMetricQuery(r)
 	results := make(chan *proxyresponse.BackendResponse, len(st.config.ServerGroups))
 	// softErrs collects failures from server groups configured with
 	// ignore_error/downgrade_error so they do not fail the overall query.
@@ -421,7 +443,8 @@ func (p *Proxy) fanoutRequest(w http.ResponseWriter, r *http.Request, fn transfo
 	// Forward requests using the custom RoundTripper
 	wg, ctx := errgroup.WithContext(ctx)
 	for _, instance := range st.config.ServerGroups {
-		wg.Go(func() error {
+		var query func(protobuf bool) error
+		query = func(protobuf bool) error {
 			// Classify this server group's error-handling policy. A required
 			// group (the default) fails the whole query on error; an optional
 			// group's failure is recorded as a soft failure instead. The two
@@ -488,6 +511,9 @@ func (p *Proxy) fanoutRequest(w http.ResponseWriter, r *http.Request, fn transfo
 			}
 
 			req.Header = r.Header.Clone()
+			if protobuf {
+				req.Header.Set("Accept", proxyresponse.ProtobufType)
+			}
 			for key, value := range instance.Headers {
 				req.Header.Set(key, value)
 			}
@@ -579,14 +605,30 @@ func (p *Proxy) fanoutRequest(w http.ResponseWriter, r *http.Request, fn transfo
 					BackendURL:  instance.URL,
 				})
 			}
+			var decoded *loghttp.QueryResponse
+			if protobuf && resp.Header.Get("Content-Type") == proxyresponse.ProtobufType {
+				decoded, err = proxyresponse.DecodeProtobuf(respBodyBytes)
+				if err != nil {
+					if _, known := st.jsonOnly.LoadOrStore(instance.Name, true); !known {
+						level.Warn(p.logger).Log("msg", "Failed to decode protobuf response, using JSON for this backend", "instance", instance.Name, "err", err)
+					}
+					return query(false)
+				}
+				respBodyBytes = nil
+			}
 			resp.Body = io.NopCloser(bytes.NewReader(respBodyBytes))
 			resp.ContentLength = int64(len(respBodyBytes))
 			results <- &proxyresponse.BackendResponse{
 				Response:    resp,
 				BackendName: instance.Name,
 				BackendURL:  instance.URL,
+				Query:       decoded,
 			}
 			return nil
+		}
+		wg.Go(func() error {
+			_, jsonOnly := st.jsonOnly.Load(instance.Name)
+			return query(wantProtobuf && !jsonOnly)
 		})
 	}
 	// Await for all responses

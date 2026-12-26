@@ -21,6 +21,11 @@ import (
 // the gates of the OpenTelemetry Collector.
 var Registry = featuregate.NewRegistry()
 
+// BackendProtobuf asks backends for protobuf instead of JSON on metric queries.
+var BackendProtobuf = Registry.MustRegister("backend.protobuf", featuregate.StageAlpha,
+	featuregate.WithRegisterDescription("Get metric queries from backends as protobuf"),
+)
+
 // RegisterFlag adds the flag that turns the gates on or off.
 func RegisterFlag(flags *flag.FlagSet, registry *featuregate.Registry) {
 	flags.Func("feature-gates", "Comma-separated list of feature gates to turn on, or off with a - prefix", func(list string) error {

@@ -178,4 +178,18 @@ is gone. To try a gate safely, turn it on in one replica and compare.
 When something only works with a gate, its section in these docs starts with a note that names the gate
 and says whether it is on by default.
 
-There are no feature gates yet.
+| Gate | Stage | What it does |
+|---|---|---|
+| `backend.protobuf` | Alpha | [Gets metric queries from Loki as protobuf](#protobuf-from-backends) |
+
+### Protobuf from backends
+
+> **Only with the feature gate `backend.protobuf`, which is off by default.** Without it, backends
+> always answer in JSON.
+
+With the gate, Lokxy asks backends to answer metric queries in protobuf. It is faster to decode than
+JSON, so Lokxy uses less CPU, and panels with many series load faster. Clients still get JSON.
+
+Loki does not document this format, so it can change between versions. When Lokxy cannot decode the
+answer of a backend, such as Loki 2.9, it logs a warning and uses JSON for that backend until the next
+[reload](reloading.md) or restart.
