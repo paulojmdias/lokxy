@@ -1089,3 +1089,14 @@ func TestMetricPathLabel_UsesRoutePattern(t *testing.T) {
 	require.Equal(t, "/loki/api/v1/label/{name}/values", found,
 		"path metric label must be the route template, not the resolved URL")
 }
+
+func TestProxy_ApplyConfig_WarnsWithoutTimeout(t *testing.T) {
+	var buf bytes.Buffer
+	config := mkConfig("http://a", "http://b")
+	config.ServerGroups[1].Timeout = 0
+
+	_, err := New(log.NewLogfmtLogger(&buf), config)
+	require.NoError(t, err)
+	require.Equal(t, 1, strings.Count(buf.String(), "level=warn"))
+	require.Contains(t, buf.String(), "instance=sg2")
+}

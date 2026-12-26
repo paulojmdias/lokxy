@@ -8,6 +8,7 @@ Lokxy reads one YAML file, `config.yaml` in the working directory by default. Us
 another path.
 
 ```yaml
+# yaml-language-server: $schema=https://lokxy.io/assets/config.schema.json
 server_groups:
   - name: loki-eu
     url: https://loki-eu.example.com
@@ -32,8 +33,18 @@ logging:
   format: json
 ```
 
-The file is read as is: environment variables in it are not expanded, and unknown keys are ignored
-without an error, so check the spelling of a setting that seems to have no effect.
+The file is read as is: environment variables in it are not expanded.
+
+From v0.10.0, an unknown key is an error that names the key and its line. Lokxy does not start, and a
+[reload](reloading.md) keeps the previous configuration. Before that, unknown keys are ignored, so
+check for leftover or misspelled ones when you upgrade.
+
+## Editor support
+
+The first line of the example points to the
+[JSON Schema](https://lokxy.io/assets/config.schema.json) of the file. Editors that use the YAML
+language server, such as VS Code with the YAML extension, then complete the options and mark
+mistakes as you type. The schema cannot check that names are unique.
 
 ## server_groups
 
@@ -43,14 +54,14 @@ A list with one entry per Loki instance. At least one is required.
 |---|---|---|---|
 | `name` | string | required | Name of the backend in logs, metrics and errors. Must be unique. |
 | `url` | string | required | Base URL of the Loki instance, without `/loki/api/v1` |
-| `timeout` | integer | none | Limit in seconds for a whole request to this backend. Without it, there is no limit. |
+| `timeout` | integer | none | Limit in seconds for a whole request to this backend. Without it, there is no limit, and Lokxy logs a warning. |
 | `headers` | map | none | Headers set on every request to this backend |
 | `ignore_error` | boolean | `false` | Leave this backend out of the result when it fails |
 | `downgrade_error` | boolean | `false` | Same, and report the failure as a warning |
 | `http_client_config` | map | see below | [Connection settings](#http_client_config) |
 
-Lokxy does not check that names are unique. Two groups with the same name share one HTTP client, so one
-of them would get the other's timeout and TLS settings.
+From v0.10.0, two groups with the same name are an error. Before that, they share one HTTP client, so
+one of them gets the other's timeout and TLS settings.
 
 `ignore_error` and `downgrade_error` cannot both be set on one backend. See
 [partial results](partial-results.md).
