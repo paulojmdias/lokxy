@@ -5,7 +5,9 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -86,6 +88,52 @@ func mkConfig(urls ...string) *cfg.Config {
 }
 
 // ---------- tests ----------
+
+func TestRetryDial(t *testing.T) {
+	errDial := errors.New("connection refused")
+	for name, tt := range map[string]struct {
+		failures  int
+		cancel    bool
+		wantCalls int
+		wantErr   error
+	}{
+		"first try works":        {failures: 0, wantCalls: 1},
+		"second try works":       {failures: 1, wantCalls: 2},
+		"both tries fail":        {failures: 2, wantCalls: 2, wantErr: errDial},
+		"canceled while waiting": {failures: 1, cancel: true, wantCalls: 1, wantErr: errDial},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			calls := 0
+			dial := retryDial(func(context.Context, string, string) (net.Conn, error) {
+				calls++
+				if tt.cancel {
+					cancel()
+				}
+				if calls <= tt.failures {
+					return nil, errDial
+				}
+				return &net.TCPConn{}, nil
+			})
+
+			conn, err := dial(ctx, "tcp", "loki:3100")
+			require.ErrorIs(t, err, tt.wantErr)
+			require.Equal(t, tt.wantErr == nil, conn != nil)
+			require.Equal(t, tt.wantCalls, calls)
+		})
+	}
+}
+
+func TestCreateHTTPClient_RetriesConnection(t *testing.T) {
+	client, err := createHTTPClient(mkConfig("http://127.0.0.1:1").ServerGroups[0], log.NewNopLogger())
+	require.NoError(t, err)
+
+	start := time.Now()
+	_, err = client.Get("http://127.0.0.1:1") //nolint:bodyclose // The request always fails.
+	require.Error(t, err)
+	require.GreaterOrEqual(t, time.Since(start), minRetryWait, "the client must wait and dial again")
+}
 
 func TestProxy_ApiRoute_FanOutAndAggregateHook(t *testing.T) {
 	logger := log.NewNopLogger()

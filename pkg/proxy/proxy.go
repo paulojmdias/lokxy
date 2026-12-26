@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"os"
@@ -98,6 +99,29 @@ func (c *CustomRoundTripper) RoundTrip(req *http.Request) (*http.Response, error
 	return resp, nil
 }
 
+// minRetryWait is the shortest pause before a failed connection is retried.
+const minRetryWait = 50 * time.Millisecond
+
+type dialFn func(ctx context.Context, network, addr string) (net.Conn, error)
+
+// retryDial tries once more when a connection cannot be opened, for example
+// because a Kubernetes Service still points to a pod that is gone. No request
+// has been sent at that point, so this is safe for any method.
+func retryDial(dial dialFn) dialFn {
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		conn, err := dial(ctx, network, addr)
+		if err == nil {
+			return conn, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, err
+		case <-time.After(minRetryWait + rand.N(2*minRetryWait)):
+			return dial(ctx, network, addr)
+		}
+	}
+}
+
 // Function to create an HTTP client dynamically
 func createHTTPClient(instance cfg.ServerGroup, logger log.Logger) (*http.Client, error) {
 	// Set default timeout
@@ -168,7 +192,7 @@ func createHTTPClient(instance cfg.ServerGroup, logger log.Logger) (*http.Client
 
 	transport := &http.Transport{
 		TLSClientConfig:       tlsConfig,
-		DialContext:           dialer.DialContext,
+		DialContext:           retryDial(dialer.DialContext),
 		DisableKeepAlives:     tc.DisableKeepAlives,
 		MaxIdleConns:          maxIdleConns,
 		MaxIdleConnsPerHost:   maxIdleConnsPerHost,
