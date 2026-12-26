@@ -8,7 +8,8 @@ Lokxy serves the Loki HTTP API on its proxy port, `:3100` by default. Point any 
 
 ## Loki endpoints
 
-Lokxy sends these to every backend and [merges the responses](overview.md#how-results-are-merged):
+Lokxy sends these to every backend and [merges the responses](overview.md#how-results-are-merged).
+Backends can be [skipped by time](configuration.md#skip-backends-by-time).
 
 | Endpoint | Path |
 |---|---|
@@ -43,7 +44,8 @@ your logs straight to each Loki.
 > **Requires Lokxy v0.10.0 or newer.** In v0.9.0 the WebSocket upgrade fails with a `500`.
 
 `/loki/api/v1/tail` opens a WebSocket to every backend and forwards their messages on one connection.
-A backend that cannot be reached is skipped. Lokxy sends each backend only the
+A backend that cannot be reached is skipped, and so is one that has no recent logs according to its
+[time range](configuration.md#skip-backends-by-time). Lokxy sends each backend only the
 [headers you configured](configuration.md#headers-and-tenants), not the ones of the client.
 
 ## Health endpoints
