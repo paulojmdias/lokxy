@@ -263,7 +263,9 @@ func (p *Proxy) Handler() func(http.ResponseWriter, *http.Request) {
 	mux.HandleFunc("/loki/api/v1/tail", func(w http.ResponseWriter, r *http.Request) {
 		span := trace.SpanFromContext(r.Context())
 		span.SetAttributes(attribute.String("proxy.route_type", "websocket"))
-		handler.HandleTailWebSocket(r.Context(), w, r, p.state.Load().config, logger)
+		config := *p.state.Load().config
+		config.ServerGroups = routeServerGroups(config.ServerGroups, r, nil)
+		handler.HandleTailWebSocket(r.Context(), w, r, &config, logger)
 	})
 
 	mux.HandleFunc("/loki/api/v1/label/{name}/values", func(w http.ResponseWriter, r *http.Request) {
@@ -418,9 +420,12 @@ func (p *Proxy) fanoutRequest(w http.ResponseWriter, r *http.Request, fn transfo
 	softErrs := make(chan softFailure, len(st.config.ServerGroups))
 	ctx := r.Context()
 
+	groups := routeServerGroups(st.config.ServerGroups, r, bodyBytes)
+	level.Debug(p.logger).Log("msg", "Selected backends", "selected", len(groups), "configured", len(st.config.ServerGroups))
+
 	// Forward requests using the custom RoundTripper
 	wg, ctx := errgroup.WithContext(ctx)
-	for _, instance := range st.config.ServerGroups {
+	for _, instance := range groups {
 		wg.Go(func() error {
 			// Classify this server group's error-handling policy. A required
 			// group (the default) fails the whole query on error; an optional

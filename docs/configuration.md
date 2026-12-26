@@ -47,6 +47,7 @@ A list with one entry per Loki instance. At least one is required.
 | `headers` | map | none | Headers set on every request to this backend |
 | `ignore_error` | boolean | `false` | Leave this backend out of the result when it fails |
 | `downgrade_error` | boolean | `false` | Same, and report the failure as a warning |
+| `match_labels` | map | none | Label values this backend has. See [send queries only where the data is](#send-queries-only-where-the-data-is). |
 | `http_client_config` | map | see below | [Connection settings](#http_client_config) |
 
 Lokxy does not check that names are unique. Two groups with the same name share one HTTP client, so one
@@ -54,6 +55,41 @@ of them would get the other's timeout and TLS settings.
 
 `ignore_error` and `downgrade_error` cannot both be set on one backend. See
 [partial results](partial-results.md).
+
+### Send queries only where the data is
+
+By default, every query goes to every backend. If a label such as `cluster` tells your backends apart,
+list the values it has in each one:
+
+```yaml
+server_groups:
+  - name: loki-eu
+    url: http://loki-eu:3100
+    match_labels:
+      cluster: [eu-west, eu-north]
+  - name: loki-us
+    url: http://loki-us:3100
+    match_labels:
+      cluster: [us-east]
+```
+
+`{cluster="eu-west"}` now goes only to `loki-eu`, so it also works while `loki-us` is slow or down.
+`{app="web"}` can match logs in both, so it still goes to both.
+
+> **List every value.** Lokxy does not check them against Loki. If a value is missing here, a query for
+> it can skip this backend, and its logs are missing without a warning. To see the values, use the
+> `labels cluster` command of LogCLI against that Loki, over a long enough time range.
+
+- Values are exact, not regular expressions. For a backend that can have any value, leave the label out.
+- The logs must already have the label. `match_labels` does not add it.
+- The same value can be in several backends. List it in each one, and queries for it go to all of them.
+- If some logs do not have the label, add an empty value: `cluster: [eu-west, ""]`.
+- With several labels, a query must be able to match all of them.
+- Lokxy asks every backend when it cannot tell: for a backend without `match_labels`, a query without a
+  stream selector, one with a comment (`#`) or a repetition such as `x{3}` in its selector, one over
+  16 KB, and one that matches no backend.
+
+This applies to every endpoint that takes a selector, including live tail.
 
 ### Headers and tenants
 
