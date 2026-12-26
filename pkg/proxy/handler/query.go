@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/go-kit/log"
@@ -176,111 +175,21 @@ func HandleLokiQueries(_ context.Context, w http.ResponseWriter, results <-chan 
 		mergedMatrix = append(mergedMatrix, mk.stream)
 	}
 
-	// Prepare final response
-	var finalResult any = []any{}
-
-	switch resultType {
-	case loghttp.ResultTypeStream:
-		// With categorize-labels, clients expect a metadata object on every
-		// line, even when it is empty.
-		_, categorized := encodingFlagsMap["categorize-labels"]
-
-		formattedResults := []map[string]any{}
-		for _, stream := range mergedStreams {
-			values := make([][]any, len(stream.Entries))
-			for i, entry := range stream.Entries {
-				values[i] = []any{
-					strconv.FormatInt(entry.Timestamp.UnixNano(), 10),
-					entry.Line,
-				}
-
-				// Create a map to hold both structuredMetadata and parsed, if they exist
-				metadata := make(map[string]any)
-
-				// Add structuredMetadata if it exists
-				if entry.StructuredMetadata.Len() > 0 {
-					metadata["structuredMetadata"] = entry.StructuredMetadata
-				}
-
-				// Add parsed if it exists
-				if entry.Parsed.Len() > 0 {
-					metadata["parsed"] = entry.Parsed
-				}
-
-				if categorized || len(metadata) > 0 {
-					values[i] = append(values[i], metadata)
-				}
-			}
-
-			// Add each stream and its corresponding values to the result
-			formattedResults = append(formattedResults, map[string]any{
-				"stream": stream.Labels,
-				"values": values,
-			})
-		}
-		finalResult = formattedResults
-
-	case loghttp.ResultTypeMatrix:
-		formattedMatrix := []map[string]any{}
-		for _, matrixEntry := range mergedMatrix {
-			values := make([][]any, len(matrixEntry.Values))
-			for i, value := range matrixEntry.Values {
-				values[i] = []any{
-					value.Timestamp,
-					value.Value,
-				}
-			}
-			formattedMatrix = append(formattedMatrix, map[string]any{
-				"metric": matrixEntry.Metric,
-				"values": values,
-			})
-		}
-		finalResult = formattedMatrix
-
-	case loghttp.ResultTypeVector:
-		formattedVector := []map[string]any{}
-		for _, vectorEntry := range mergedVector {
-			formattedVector = append(formattedVector, map[string]any{
-				"metric": vectorEntry.Metric,
-				"value": []any{
-					vectorEntry.Timestamp,
-					vectorEntry.Value,
-				},
-			})
-		}
-		finalResult = formattedVector
-	}
-
-	finalResponse := map[string]any{
-		"status": "success",
-		"data": map[string]any{
-			"resultType": resultType,
-			"result":     finalResult,
-			"stats":      mergedStats,
-		},
-	}
-
 	// Surface warnings (downgraded server-group errors and any upstream
 	// warnings) on the native Loki warnings[] field so clients such as Grafana
 	// can display them.
-	if len(warnings) > 0 {
-		slices.Sort(warnings)
-		finalResponse["warnings"] = slices.Compact(warnings)
-	}
-
-	// Convert map back to a slice of strings
-	var encodingFlags []string
-	for flag := range encodingFlagsMap {
-		encodingFlags = append(encodingFlags, flag)
-	}
-
-	// Only add encodingFlags if it's defined in any of the responses
-	if len(encodingFlags) > 0 {
-		finalResponse["data"].(map[string]any)["encodingFlags"] = encodingFlags
-	}
+	slices.Sort(warnings)
 
 	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(finalResponse); err != nil {
+	if err := writeQueryResponse(w, queryResponse{
+		resultType:    resultType,
+		streams:       mergedStreams,
+		matrix:        mergedMatrix,
+		vector:        mergedVector,
+		stats:         mergedStats,
+		warnings:      slices.Compact(warnings),
+		encodingFlags: encodingFlagsMap,
+	}); err != nil {
 		level.Error(logger).Log("msg", "Failed to encode final response", "err", err)
 	}
 }
