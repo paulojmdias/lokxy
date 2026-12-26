@@ -46,6 +46,13 @@ your logs straight to each Loki.
 A backend that cannot be reached is skipped. Lokxy sends each backend only the
 [headers you configured](configuration.md#headers-and-tenants), not the ones of the client.
 
+Browsers can only open a live tail from a page on the same host as Lokxy. Other pages get a `403`,
+which stops websites from reading your logs through a visitor's browser. Grafana and LogCLI are not
+affected, because they send no `Origin` header.
+
+If your own page is on another host, or your reverse proxy changes the `Host` header, the proxy can
+remove the `Origin` header. It then has to check the origin itself, because Lokxy no longer can.
+
 ## Health endpoints
 
 | Path | Response |

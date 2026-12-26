@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -198,15 +200,55 @@ func TestHandleTailWebSocket_NoBackends(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestUpgrader_CheckOrigin(t *testing.T) {
-	// Verify that the upgrader allows all origins
-	req := httptest.NewRequest("GET", "/", nil)
-	req.Header.Set("Origin", "https://evil.example.com")
+func TestHandleTailWebSocket_Origin(t *testing.T) {
+	var logs bytes.Buffer
+	var backendCalls atomic.Int32
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		backendCalls.Add(1)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer backend.Close()
 
-	result := upgrader.CheckOrigin(req)
+	config := &cfg.Config{ServerGroups: []cfg.ServerGroup{{Name: "origin-backend", URL: backend.URL}}}
+	logger := log.NewLogfmtLogger(log.NewSyncWriter(&logs))
+	var handlers sync.WaitGroup // server.Close does not wait for WebSockets
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer handlers.Done()
+		HandleTailWebSocket(r.Context(), w, r, config, logger)
+	}))
+	defer proxy.Close()
+	wsURL := "ws" + strings.TrimPrefix(proxy.URL, "http")
 
-	// Current implementation allows all origins (security issue)
-	require.True(t, result, "upgrader should currently allow all origins (this is a known security issue)")
+	for name, origin := range map[string]string{
+		"another website": "https://other.example.com",
+		"another port":    "http://127.0.0.1:1",
+		"opaque origin":   "null",
+	} {
+		t.Run(name, func(t *testing.T) {
+			handlers.Add(1)
+			_, resp, err := websocket.DefaultDialer.Dial(wsURL, http.Header{"Origin": {origin}})
+			require.ErrorIs(t, err, websocket.ErrBadHandshake)
+			resp.Body.Close()
+			require.Equal(t, http.StatusForbidden, resp.StatusCode)
+		})
+	}
+	require.Zero(t, backendCalls.Load(), "a refused client must not reach the backends")
+
+	for name, header := range map[string]http.Header{
+		"no origin": nil,
+		"same host": {"Origin": {proxy.URL}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			handlers.Add(1)
+			client, resp, err := websocket.DefaultDialer.Dial(wsURL, header)
+			require.NoError(t, err)
+			resp.Body.Close()
+			client.Close()
+		})
+	}
+
+	handlers.Wait()
+	require.Contains(t, logs.String(), "origin=https://other.example.com")
 }
 
 func TestHandleTailWebSocket_URLSchemeRewrite_HTTP(t *testing.T) {

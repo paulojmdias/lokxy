@@ -26,13 +26,12 @@ import (
 	traces "github.com/paulojmdias/lokxy/pkg/o11y/tracing"
 )
 
-// WebSocket upgrader to upgrade the HTTP connection to a WebSocket connection
+// WebSocket upgrader to upgrade the HTTP connection to a WebSocket connection.
+// Without a CheckOrigin it only accepts requests from the same host or without an
+// Origin header, such as those from Grafana and LogCLI.
 var upgrader = websocket.Upgrader{
 	ReadBufferSize:  1024,
 	WriteBufferSize: 1024,
-	CheckOrigin: func(_ *http.Request) bool {
-		return true // Allow all origins
-	},
 }
 
 // clientWriteTimeout is how long a tail client may take to accept a message
@@ -90,7 +89,7 @@ func HandleTailWebSocket(ctx context.Context, w http.ResponseWriter, r *http.Req
 	if err != nil {
 		span.RecordError(err)
 		span.SetStatus(codes.Error, "Failed to upgrade connection")
-		level.Error(logger).Log("msg", "Failed to upgrade connection", "err", err)
+		level.Error(logger).Log("msg", "Failed to upgrade connection", "origin", r.Header.Get("Origin"), "err", err)
 		return
 	}
 	defer clientConn.Close()
