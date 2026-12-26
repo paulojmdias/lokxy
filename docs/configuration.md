@@ -70,7 +70,7 @@ configure, so keep it on a private network or behind an authenticating proxy.
 
 | Option | Type | Default | Description |
 |---|---|---|---|
-| `dial_timeout` | duration | `200ms` | Limit for opening a connection. Raise it for a distant backend. |
+| `dial_timeout` | duration | `200ms` | Limit for each attempt to open a connection. Lokxy retries once after a short pause. Raise it for a distant backend. |
 | `tls_config` | map | none | [TLS settings](#tls_config) |
 | `transport` | map | see below | [Transport tuning](#transport) |
 
