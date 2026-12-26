@@ -184,7 +184,7 @@ func TestNewServeMux_ProxyCatchAll(t *testing.T) {
 	mux := mustMux(t, logger, cfg)
 
 	// Hit an unknown path that falls through to the catch-all proxy handler
-	req := httptest.NewRequest(http.MethodGet, "/some/unknown/path", nil)
+	req := httptest.NewRequest(http.MethodGet, "/loki/api/v1/status/buildinfo", nil)
 	w := httptest.NewRecorder()
 
 	mux.ServeHTTP(w, req)
