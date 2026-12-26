@@ -17,7 +17,7 @@ import (
 func TestNewServeMux_Healthy(t *testing.T) {
 	logger := log.NewNopLogger()
 	cfg := &config.Config{
-		ServerGroups: []config.ServerGroup{{Name: "loki1", URL: "http://localhost:3100"}},
+		ServerGroups: []config.ServerGroup{{Name: testGroup, URL: testLokiURL}},
 	}
 
 	mux := mustMux(t, logger, cfg)
@@ -35,7 +35,7 @@ func TestNewServeMux_Healthy(t *testing.T) {
 func TestNewServeMux_Ready_WhenReady(t *testing.T) {
 	logger := log.NewNopLogger()
 	cfg := &config.Config{
-		ServerGroups: []config.ServerGroup{{Name: "loki1", URL: "http://localhost:3100"}},
+		ServerGroups: []config.ServerGroup{{Name: testGroup, URL: testLokiURL}},
 	}
 
 	config.SetReady(true)
@@ -56,7 +56,7 @@ func TestNewServeMux_Ready_WhenReady(t *testing.T) {
 func TestNewServeMux_Ready_WhenNotReady(t *testing.T) {
 	logger := log.NewNopLogger()
 	cfg := &config.Config{
-		ServerGroups: []config.ServerGroup{{Name: "loki1", URL: "http://localhost:3100"}},
+		ServerGroups: []config.ServerGroup{{Name: testGroup, URL: testLokiURL}},
 	}
 
 	config.SetReady(false)
@@ -76,7 +76,7 @@ func TestNewServeMux_Ready_WhenNotReady(t *testing.T) {
 func TestNewServeMux_Reload_Success(t *testing.T) {
 	logger := log.NewNopLogger()
 	cfg := &config.Config{
-		ServerGroups: []config.ServerGroup{{Name: "loki1", URL: "http://localhost:3100"}},
+		ServerGroups: []config.ServerGroup{{Name: testGroup, URL: testLokiURL}},
 	}
 
 	p, err := New(logger, cfg)
@@ -100,7 +100,7 @@ func TestNewServeMux_Reload_Success(t *testing.T) {
 func TestNewServeMux_Reload_Failure(t *testing.T) {
 	logger := log.NewNopLogger()
 	cfg := &config.Config{
-		ServerGroups: []config.ServerGroup{{Name: "loki1", URL: "http://localhost:3100"}},
+		ServerGroups: []config.ServerGroup{{Name: testGroup, URL: testLokiURL}},
 	}
 
 	p, err := New(logger, cfg)
@@ -121,7 +121,7 @@ func TestNewServeMux_Reload_Failure(t *testing.T) {
 func TestNewServeMux_Reload_LifecycleDisabled(t *testing.T) {
 	logger := log.NewNopLogger()
 	cfg := &config.Config{
-		ServerGroups: []config.ServerGroup{{Name: "loki1", URL: "http://localhost:3100"}},
+		ServerGroups: []config.ServerGroup{{Name: testGroup, URL: testLokiURL}},
 	}
 
 	p, err := New(logger, cfg)
@@ -144,7 +144,7 @@ func TestNewServeMux_Reload_LifecycleDisabled(t *testing.T) {
 func TestNewServeMux_Reload_MethodNotAllowed(t *testing.T) {
 	logger := log.NewNopLogger()
 	cfg := &config.Config{
-		ServerGroups: []config.ServerGroup{{Name: "loki1", URL: "http://localhost:3100"}},
+		ServerGroups: []config.ServerGroup{{Name: testGroup, URL: testLokiURL}},
 	}
 
 	p, err := New(logger, cfg)
@@ -177,7 +177,7 @@ func TestNewServeMux_ProxyCatchAll(t *testing.T) {
 	logger := log.NewNopLogger()
 	cfg := &config.Config{
 		ServerGroups: []config.ServerGroup{
-			{Name: "loki1", URL: upstream.URL},
+			{Name: testGroup, URL: upstream.URL},
 		},
 	}
 

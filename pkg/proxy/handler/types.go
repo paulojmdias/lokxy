@@ -13,6 +13,12 @@ func (sr StreamResult) Type() loghttp.ResultType {
 	return loghttp.ResultTypeStream
 }
 
+// lokiResponse is the JSON envelope of a merged response.
+type lokiResponse struct {
+	Data   any    `json:"data"`
+	Status string `json:"status"`
+}
+
 type Entry struct {
 	Timestamp time.Time `json:"ts"`
 	Line      string    `json:"line"`

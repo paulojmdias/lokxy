@@ -21,11 +21,16 @@ import (
 	"github.com/paulojmdias/lokxy/pkg/o11y/metrics"
 )
 
+const (
+	testInstance    = "test-instance"
+	testInstanceURL = "https://localhost:3100"
+)
+
 func TestCreateWebSocketDialer_WithoutTLS(t *testing.T) {
 	logger := log.NewNopLogger()
 
 	instance := cfg.ServerGroup{
-		Name: "test-instance",
+		Name: testInstance,
 		URL:  "http://localhost:3100",
 	}
 	instance.HTTPClientConfig.TLSConfig.InsecureSkipVerify = false
@@ -41,8 +46,8 @@ func TestCreateWebSocketDialer_InsecureSkipVerify(t *testing.T) {
 	logger := log.NewNopLogger()
 
 	instance := cfg.ServerGroup{
-		Name: "test-instance",
-		URL:  "https://localhost:3100",
+		Name: testInstance,
+		URL:  testInstanceURL,
 	}
 	instance.HTTPClientConfig.TLSConfig.InsecureSkipVerify = true
 
@@ -57,8 +62,8 @@ func TestCreateWebSocketDialer_InvalidCAFile(t *testing.T) {
 	logger := log.NewNopLogger()
 
 	instance := cfg.ServerGroup{
-		Name: "test-instance",
-		URL:  "https://localhost:3100",
+		Name: testInstance,
+		URL:  testInstanceURL,
 	}
 	instance.HTTPClientConfig.TLSConfig.CAFile = "/nonexistent/ca.pem"
 
@@ -71,8 +76,8 @@ func TestCreateWebSocketDialer_InvalidCertFile(t *testing.T) {
 	logger := log.NewNopLogger()
 
 	instance := cfg.ServerGroup{
-		Name: "test-instance",
-		URL:  "https://localhost:3100",
+		Name: testInstance,
+		URL:  testInstanceURL,
 	}
 	instance.HTTPClientConfig.TLSConfig.CertFile = "/nonexistent/cert.pem"
 	instance.HTTPClientConfig.TLSConfig.KeyFile = "/nonexistent/key.pem"
@@ -118,9 +123,9 @@ func TestHandleTailWebSocket_Integration(t *testing.T) {
 
 		// Send a test message
 		message := map[string]any{
-			"streams": []map[string]any{
+			keyStreams: []map[string]any{
 				{
-					"stream": map[string]string{"app": "test"},
+					"stream": map[string]string{labelApp: "test"},
 					"values": [][]string{
 						{"1609459200000000000", "test log line"},
 					},
@@ -138,7 +143,7 @@ func TestHandleTailWebSocket_Integration(t *testing.T) {
 	wsURL := "ws" + strings.TrimPrefix(mockLokiServer.URL, "http")
 
 	serverGroup := cfg.ServerGroup{
-		Name:    "test-backend",
+		Name:    testBackend,
 		URL:     wsURL,
 		Headers: map[string]string{},
 	}
@@ -347,7 +352,7 @@ func TestHandleTailWebSocket_ContextCancellation(t *testing.T) {
 	wsURL := "ws" + strings.TrimPrefix(mockBackend.URL, "http")
 
 	serverGroup := cfg.ServerGroup{
-		Name: "test-backend",
+		Name: testBackend,
 		URL:  wsURL,
 	}
 	serverGroup.HTTPClientConfig.DialTimeout = 5 * time.Second
@@ -437,7 +442,7 @@ func TestHandleTailWebSocket_ClientDisconnect(t *testing.T) {
 				return
 			}
 			defer conn.Close()
-			_ = conn.WriteJSON(map[string]any{"streams": []any{}})
+			_ = conn.WriteJSON(map[string]any{keyStreams: []any{}})
 			_, _, err = conn.ReadMessage()
 			closeErr <- err
 		})
@@ -459,7 +464,7 @@ func TestHandleTailWebSocket_ClientDisconnect(t *testing.T) {
 			}
 			defer conn.Close()
 			for { // without pause, so the client leaves during a write
-				if conn.WriteJSON(map[string]any{"streams": []any{}}) != nil {
+				if conn.WriteJSON(map[string]any{keyStreams: []any{}}) != nil {
 					return
 				}
 			}

@@ -13,11 +13,25 @@ import (
 	"github.com/paulojmdias/lokxy/pkg/proxy/proxyresponse"
 )
 
+// Values shared by the tests.
+const (
+	testBackend  = "test-backend"
+	testBackend1 = "loki1"
+
+	labelApp = "app"
+	labelEnv = "env"
+	labelJob = "job"
+	appNginx = "nginx"
+
+	keyStreams = "streams"
+	parserJSON = "json"
+)
+
 // Helper to wrap http.Response in BackendResponse for tests
 func wrapResponse(resp *http.Response) *proxyresponse.BackendResponse {
 	return &proxyresponse.BackendResponse{
 		Response:    resp,
-		BackendName: "test-backend",
+		BackendName: testBackend,
 		BackendURL:  "http://test-backend:3100",
 	}
 }

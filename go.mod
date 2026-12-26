@@ -1,6 +1,6 @@
 module github.com/paulojmdias/lokxy
 
-go 1.26.12
+go 1.27.5
 
 require (
 	github.com/fsnotify/fsnotify v1.10.1

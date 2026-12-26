@@ -798,9 +798,9 @@ func TestModelMetricKey(t *testing.T) {
 		expected string
 	}{
 		{"empty", model.Metric{}, ""},
-		{"single", model.Metric{"app": "nginx"}, "app=nginx"},
-		{"multiple sorted", model.Metric{"app": "nginx", "env": "prod"}, "app=nginx,env=prod"},
-		{"order independent", model.Metric{"env": "prod", "app": "nginx"}, "app=nginx,env=prod"},
+		{"single", model.Metric{labelApp: appNginx}, "app=nginx"},
+		{"multiple sorted", model.Metric{labelApp: appNginx, labelEnv: "prod"}, "app=nginx,env=prod"},
+		{"order independent", model.Metric{labelEnv: "prod", labelApp: appNginx}, "app=nginx,env=prod"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

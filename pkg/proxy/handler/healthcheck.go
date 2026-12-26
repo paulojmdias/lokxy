@@ -48,15 +48,15 @@ func WriteGrafanaHealthCheckResponse(w http.ResponseWriter, r *http.Request, log
 		}
 	}
 
-	response := map[string]any{
-		"status": "success",
-		"data": map[string]any{
-			"resultType": "vector",
-			"result": []map[string]any{
-				{
-					"metric": map[string]string{},
-					"value":  []any{timestamp, "2"},
-				},
+	response := lokiResponse{
+		Status: statusSuccess,
+		Data: map[string]any{
+			"resultType": resultTypeVector,
+			"result": []struct {
+				Metric map[string]string `json:"metric"`
+				Value  []any             `json:"value"`
+			}{
+				{Metric: map[string]string{}, Value: []any{timestamp, "2"}},
 			},
 			"stats": stats.Result{},
 		},

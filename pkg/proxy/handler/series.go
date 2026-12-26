@@ -43,10 +43,7 @@ func HandleLokiSeries(_ context.Context, w http.ResponseWriter, results <-chan *
 	level.Debug(logger).Log("msg", "Merged series", "series", mergedSeries)
 
 	// Prepare final response
-	finalResponse := map[string]any{
-		"status": "success",
-		"data":   mergedSeries,
-	}
+	finalResponse := lokiResponse{Data: mergedSeries, Status: statusSuccess}
 
 	// Log the answer series for debugging purposes
 	level.Debug(logger).Log("msg", "Grafana Answer", "series", finalResponse)
