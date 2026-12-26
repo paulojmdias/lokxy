@@ -40,3 +40,17 @@ updates:
     commit-message:
       prefix: "fix"
       include: "scope"
+  # Loki images of the e2e tests. Each directory pins one minor, so only patches are updated.
+  - package-ecosystem: "docker"
+    directories:
+      - "/test/e2e/loki/*"
+      - "/test/e2e/k8s/testdata"
+    schedule:
+      interval: "weekly"
+    ignore:
+      - dependency-name: "grafana/loki"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
+    commit-message:
+      prefix: "test"

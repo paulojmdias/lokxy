@@ -1,0 +1,15 @@
+image:
+  repository: lokxy
+  tag: e2e
+  pullPolicy: Never
+
+deployment:
+  replicaCount: 1
+
+podDisruptionBudget:
+  enabled: false
+
+# Configuration changes must be picked up by the running pod.
+configWatch:
+  enabled: true
+rollOnConfigChange: false
