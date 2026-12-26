@@ -37,8 +37,6 @@ but cannot be used also raises `lokxy_request_failures_total`, with an extra `er
 `nil_response`, `read_body_failed` or `json_unmarshal_failed`. Other failures, such as connection
 errors, do not have this label.
 
-> In v0.9.0, failures with an `error_type` have no `server_group`.
-
 `lokxy_request_failures_total` does not count error responses. A backend that answers with a `500` does
 not raise it. For a required backend, look at the `Backend returned error response` line in the Lokxy
 log.
