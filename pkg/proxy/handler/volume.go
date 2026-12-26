@@ -63,6 +63,7 @@ func HandleLokiVolume(ctx context.Context, w http.ResponseWriter, results <-chan
 				metrics.RequestFailures.Add(ctx, 1, metric.WithAttributes(
 					attribute.String("path", "/loki/api/v1/index/volume"),
 					attribute.String("method", "GET"),
+					attribute.String("server_group", backendResp.BackendName),
 					attribute.String("error_type", "nil_response"),
 				))
 			}
@@ -81,6 +82,7 @@ func HandleLokiVolume(ctx context.Context, w http.ResponseWriter, results <-chan
 				metrics.RequestFailures.Add(ctx, 1, metric.WithAttributes(
 					attribute.String("path", "/loki/api/v1/index/volume"),
 					attribute.String("method", "GET"),
+					attribute.String("server_group", backendResp.BackendName),
 					attribute.String("error_type", "read_body_failed"),
 				))
 			}
@@ -100,6 +102,7 @@ func HandleLokiVolume(ctx context.Context, w http.ResponseWriter, results <-chan
 				metrics.RequestFailures.Add(ctx, 1, metric.WithAttributes(
 					attribute.String("path", "/loki/api/v1/index/volume"),
 					attribute.String("method", "GET"),
+					attribute.String("server_group", backendResp.BackendName),
 					attribute.String("error_type", "json_unmarshal_failed"),
 				))
 			}
@@ -192,6 +195,7 @@ func HandleLokiVolumeRange(ctx context.Context, w http.ResponseWriter, results <
 				metrics.RequestFailures.Add(ctx, 1, metric.WithAttributes(
 					attribute.String("path", "/loki/api/v1/index/volume_range"),
 					attribute.String("method", "GET"),
+					attribute.String("server_group", backendResp.BackendName),
 					attribute.String("error_type", "nil_response"),
 				))
 			}
@@ -210,6 +214,7 @@ func HandleLokiVolumeRange(ctx context.Context, w http.ResponseWriter, results <
 				metrics.RequestFailures.Add(ctx, 1, metric.WithAttributes(
 					attribute.String("path", "/loki/api/v1/index/volume_range"),
 					attribute.String("method", "GET"),
+					attribute.String("server_group", backendResp.BackendName),
 					attribute.String("error_type", "read_body_failed"),
 				))
 			}
@@ -229,6 +234,7 @@ func HandleLokiVolumeRange(ctx context.Context, w http.ResponseWriter, results <
 				metrics.RequestFailures.Add(ctx, 1, metric.WithAttributes(
 					attribute.String("path", "/loki/api/v1/index/volume_range"),
 					attribute.String("method", "GET"),
+					attribute.String("server_group", backendResp.BackendName),
 					attribute.String("error_type", "json_unmarshal_failed"),
 				))
 			}
