@@ -222,3 +222,26 @@ func TestValidate_MutuallyExclusiveErrorHandling(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "mutually exclusive")
 }
+
+func TestValidate_MatchLabelsWithoutValues(t *testing.T) {
+	sg := ServerGroup{Name: "loki1", URL: "http://localhost:3100", MatchLabels: map[string][]string{"cluster": {"eu", ""}}}
+	config := &Config{ServerGroups: []ServerGroup{sg}}
+	require.NoError(t, config.Validate())
+
+	sg.MatchLabels["cluster"] = nil
+	require.EqualError(t, config.Validate(), "server_groups[0]: match_labels.cluster needs at least one value")
+}
+
+func TestValidate_MatchLabelsRegex(t *testing.T) {
+	for value, ok := range map[string]bool{
+		"eu-1": true, "eu.west_1": true, "team/app (prod)": true,
+		".+": false, ".*": false, "eu-.+": false, "eu|us": false, "eu-[12]": false, `eu-\d`: false, "^eu$": false,
+	} {
+		config := &Config{ServerGroups: []ServerGroup{{Name: "loki1", URL: "http://localhost:3100", MatchLabels: map[string][]string{"cluster": {value}}}}}
+		if ok {
+			require.NoError(t, config.Validate(), value)
+		} else {
+			require.ErrorContains(t, config.Validate(), "server_groups[0]: match_labels.cluster: ", value)
+		}
+	}
+}

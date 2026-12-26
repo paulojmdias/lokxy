@@ -46,13 +46,15 @@ A query is therefore as slow as its slowest backend. Set a `timeout` on each one
 | Detected labels and detected fields | Union, with cardinalities added up |
 | Patterns | Counts with the same pattern and timestamp are added up |
 
-Three things to know:
+Four things to know:
 
 - **Give each backend a label of its own**, such as `cluster` or `region`, when it ingests logs. You
   can then tell where a line comes from.
 - **Instant metric queries do not add up across backends.** If two backends return a series with the
   same labels, the response has the value of only one of them. A label that differs per backend, kept
   in the query with `sum by (cluster)`, avoids the overlap.
+- **Every query goes to every backend**, unless you
+  [list the label values of each one](configuration.md#send-queries-only-where-the-data-is).
 - **`limit` applies to each backend.** A log query with `limit=100` over three backends can return up
   to 300 lines.
 
