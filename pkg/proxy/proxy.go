@@ -12,6 +12,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -27,9 +28,11 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	cfg "github.com/paulojmdias/lokxy/pkg/config"
+	"github.com/paulojmdias/lokxy/pkg/featuregates"
 	"github.com/paulojmdias/lokxy/pkg/o11y/metrics"
 	traces "github.com/paulojmdias/lokxy/pkg/o11y/tracing"
 	"github.com/paulojmdias/lokxy/pkg/proxy/handler"
+	"github.com/paulojmdias/lokxy/pkg/proxy/metricquery"
 	"github.com/paulojmdias/lokxy/pkg/proxy/proxyresponse"
 )
 
@@ -297,12 +300,17 @@ func (p *Proxy) Handler() func(http.ResponseWriter, *http.Request) {
 			return
 		}
 
-		p.fanoutRequest(w, r, handler.HandleLokiQueries)
+		p.metricQueryRequest(w, r, true)
+	})
+
+	mux.HandleFunc("/loki/api/v1/query_range", func(w http.ResponseWriter, r *http.Request) {
+		span := trace.SpanFromContext(r.Context())
+		span.SetAttributes(attribute.String("proxy.route_type", "api_route"))
+		p.metricQueryRequest(w, r, false)
 	})
 
 	// Variable to hold the API routes and their corresponding handlers
 	apiRoutes := map[string]transformFn{
-		"/loki/api/v1/query_range":        handler.HandleLokiQueries,
 		"/loki/api/v1/series":             handler.HandleLokiSeries,
 		"/loki/api/v1/index/stats":        handler.HandleLokiStats,
 		"/loki/api/v1/labels":             handler.HandleLokiLabels,
@@ -386,27 +394,132 @@ func forwardFirstResponse(_ context.Context, w http.ResponseWriter, results <-ch
 }
 
 func (p *Proxy) fanoutRequest(w http.ResponseWriter, r *http.Request, fn transformFn) {
-	startTime := time.Now()
-
 	// Load one snapshot for the whole request so the server groups and the
 	// clients built from them always match, even across a concurrent reload.
 	st := p.state.Load()
 
-	// Read the original request body once
-	span := trace.SpanFromContext(r.Context())
-	var bodyBytes []byte
-	if r.Body != nil {
-		var err error
-		bodyBytes, err = io.ReadAll(r.Body)
-		if err != nil {
-			span.RecordError(err)
-			span.SetStatus(codes.Error, "Failed to read request body")
-			level.Error(p.logger).Log("msg", "Failed to read request body", "err", err)
-			http.Error(w, "Failed to read request body", http.StatusBadRequest)
+	bodyBytes, ok := p.readBody(w, r)
+	if !ok {
+		return
+	}
+	results, warnings, err := p.send(r, st, bodyBytes, false)
+	if err != nil {
+		p.writeError(w, err)
+		return
+	}
+
+	// Combine responses into expected response
+	fn(r.Context(), w, results, warnings, p.logger)
+}
+
+// metricQueryRequest evaluates a metric query over all the backends. Log
+// queries, and what cannot be evaluated, are merged by HandleLokiQueries.
+func (p *Proxy) metricQueryRequest(w http.ResponseWriter, r *http.Request, instant bool) {
+	st := p.state.Load()
+	bodyBytes, ok := p.readBody(w, r)
+	if !ok {
+		return
+	}
+
+	var query *metricquery.Query
+	// With one backend there is nothing to merge.
+	if featuregates.QueryAwareMerge.IsEnabled() && len(st.config.ServerGroups) > 1 && r.ParseForm() == nil {
+		query = metricquery.Parse(r.Form, instant)
+	}
+	var fallback []string
+	if query != nil {
+		result, err := query.Run(r.Context(), func(ctx context.Context, params url.Values) ([]*proxyresponse.BackendResponse, []string, error) {
+			return p.sendParams(ctx, r, st, params)
+		})
+		if err == nil {
+			if err := result.Write(w); err != nil {
+				level.Error(p.logger).Log("msg", "Failed to encode final response", "err", err)
+			}
 			return
 		}
-		r.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+		// A backend can refuse a part and still accept the whole query, for
+		// example because the part has more series than its limit.
+		berr := &proxyresponse.BackendError{}
+		if errors.As(err, &berr) && berr.StatusCode != http.StatusBadRequest {
+			p.writeError(w, err)
+			return
+		}
+		reason := err.Error()
+		if len(berr.Data) > 0 {
+			reason = berr.BackendName + ": " + strings.TrimSpace(string(berr.Data))
+		}
+		level.Debug(p.logger).Log("msg", "Merging without evaluating the query", "reason", reason)
+		fallback = append(fallback, "values may be wrong, because the query could not be evaluated across backends: "+reason)
 	}
+
+	results, warnings, err := p.send(r, st, bodyBytes, false)
+	if err != nil {
+		p.writeError(w, err)
+		return
+	}
+	handler.HandleLokiQueries(r.Context(), w, results, append(fallback, warnings...), p.logger)
+}
+
+// sendParams sends a request like r, with other parameters.
+func (p *Proxy) sendParams(ctx context.Context, r *http.Request, st *proxyState, params url.Values) ([]*proxyresponse.BackendResponse, []string, error) {
+	r = r.Clone(ctx)
+	var body []byte
+	if r.Method == http.MethodPost {
+		body, r.URL.RawQuery = []byte(params.Encode()), ""
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	} else {
+		r.URL.RawQuery = params.Encode()
+	}
+	results, warnings, err := p.send(r, st, body, true)
+	if err != nil {
+		return nil, nil, err
+	}
+	responses := make([]*proxyresponse.BackendResponse, 0, len(results))
+	for response := range results {
+		responses = append(responses, response)
+	}
+	return responses, warnings, nil
+}
+
+// readBody reads the request body once, and leaves a copy for the next reader.
+// It returns false after writing an error response.
+func (p *Proxy) readBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
+	if r.Body == nil {
+		return nil, true
+	}
+	bodyBytes, err := io.ReadAll(r.Body)
+	if err != nil {
+		span := trace.SpanFromContext(r.Context())
+		span.RecordError(err)
+		span.SetStatus(codes.Error, "Failed to read request body")
+		level.Error(p.logger).Log("msg", "Failed to read request body", "err", err)
+		http.Error(w, "Failed to read request body", http.StatusBadRequest)
+		return nil, false
+	}
+	r.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+	return bodyBytes, true
+}
+
+// writeError sends the error that send returned to the client.
+func (p *Proxy) writeError(w http.ResponseWriter, err error) {
+	berr := &proxyresponse.BackendError{}
+	switch {
+	case !errors.As(err, &berr):
+		level.Error(p.logger).Log("msg", "Failed to fetch responses from upstreams", "err", err)
+		http.Error(w, "No healthy upstreams available", http.StatusBadGateway)
+	case berr.StatusCode != 0:
+		proxyresponse.ForwardBackendError(w, berr.BackendName, berr.StatusCode, berr.Data, p.logger)
+	default:
+		proxyresponse.ForwardConnectionError(w, berr, p.logger)
+	}
+}
+
+// send sends the request to every backend and waits for all of them. It returns
+// the responses in a closed channel, and warnings about optional backends.
+// When the request is only a part of a query, a 400 fails it even for an
+// optional backend, because that backend may still accept the whole query.
+func (p *Proxy) send(r *http.Request, st *proxyState, bodyBytes []byte, isPart bool) (<-chan *proxyresponse.BackendResponse, []string, error) {
+	startTime := time.Now()
 
 	// Function to create a fresh reader for each request
 	bodyReader := func() io.ReadCloser {
@@ -429,7 +542,7 @@ func (p *Proxy) fanoutRequest(w http.ResponseWriter, r *http.Request, fn transfo
 			optional := instance.IgnoreError || instance.DowngradeError
 			downgrade := instance.DowngradeError
 			recordFailure := func(berr *proxyresponse.BackendError) error {
-				if !optional {
+				if !optional || (isPart && berr.StatusCode == http.StatusBadRequest) {
 					return berr
 				}
 				softErrs <- softFailure{berr: berr, downgrade: downgrade}
@@ -597,14 +710,6 @@ func (p *Proxy) fanoutRequest(w http.ResponseWriter, r *http.Request, fn transfo
 		berr := &proxyresponse.BackendError{}
 		if errors.As(err, &berr) {
 			level.Error(p.logger).Log("msg", "Failed to fetch responses", "err", err, "instance", berr.BackendName)
-			if berr.StatusCode != 0 {
-				proxyresponse.ForwardBackendError(w, berr.BackendName, berr.StatusCode, berr.Data, p.logger)
-			} else {
-				proxyresponse.ForwardConnectionError(w, berr, p.logger)
-			}
-		} else {
-			level.Error(p.logger).Log("msg", "Failed to fetch responses from upstreams", "err", err)
-			http.Error(w, "No healthy upstreams available", http.StatusBadGateway)
 		}
 
 		for remaining := range results {
@@ -618,7 +723,7 @@ func (p *Proxy) fanoutRequest(w http.ResponseWriter, r *http.Request, fn transfo
 				}
 			}
 		}
-		return
+		return nil, nil, err
 	}
 
 	// No required server group failed. Process soft failures (optional groups
@@ -655,14 +760,8 @@ func (p *Proxy) fanoutRequest(w http.ResponseWriter, r *http.Request, fn transfo
 	// misleading empty success.
 	if len(results) == 0 && softCount > 0 {
 		level.Error(p.logger).Log("msg", "All optional server groups failed", "instance", lastSoft.BackendName)
-		if lastSoft.StatusCode != 0 {
-			proxyresponse.ForwardBackendError(w, lastSoft.BackendName, lastSoft.StatusCode, lastSoft.Data, p.logger)
-		} else {
-			proxyresponse.ForwardConnectionError(w, lastSoft, p.logger)
-		}
-		return
+		return nil, nil, lastSoft
 	}
 
-	// Combine responses into expected response
-	fn(r.Context(), w, results, warnings, p.logger)
+	return results, warnings, nil
 }
