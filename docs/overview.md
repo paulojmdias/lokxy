@@ -44,6 +44,7 @@ A query is therefore as slow as its slowest backend. Set a `timeout` on each one
 | Series | The series of all backends, one after the other |
 | Index stats, index volume | Added up |
 | Detected labels and detected fields | Union, with cardinalities added up |
+| Detected field values | Union, sorted, without duplicates |
 | Patterns | Counts with the same pattern and timestamp are added up |
 
 Three things to know:
@@ -54,7 +55,8 @@ Three things to know:
   same labels, the response has the value of only one of them. A label that differs per backend, kept
   in the query with `sum by (cluster)`, avoids the overlap.
 - **`limit` applies to each backend.** A log query with `limit=100` over three backends can return up
-  to 300 lines.
+  to 300 lines. Detected fields and their values are the exception: from Lokxy v0.10.0, the merged list
+  is cut to `limit` again.
 
 ## Inspired by Promxy
 

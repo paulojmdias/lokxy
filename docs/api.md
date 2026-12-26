@@ -26,6 +26,9 @@ Lokxy sends these to every backend and [merges the responses](overview.md#how-re
 | Detected field values | `/loki/api/v1/detected_field/{name}/values` |
 | Live tail (WebSocket) | `/loki/api/v1/tail` |
 
+> **Detected field values require Lokxy v0.10.0 or newer.** In v0.9.0 the list is always empty with
+> Loki 3.x.
+
 ```sh
 curl -G http://localhost:3100/loki/api/v1/query_range \
   --data-urlencode 'query={job="myapp"} |= "error"' \
