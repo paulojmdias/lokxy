@@ -25,8 +25,8 @@ var (
 	// in seconds. It is observed once per completed request.
 	RequestDuration metric.Float64Histogram = noop.Float64Histogram{}
 
-	// RequestFailures counts the total number of requests that resulted in an
-	// error or failure during processing.
+	// RequestFailures counts backend requests that got no usable response. See
+	// [IsFailureStatus] for the error responses it includes.
 	RequestFailures metric.Int64Counter = noop.Int64Counter{}
 
 	// RequestDegraded counts upstream failures that did not fail the overall
@@ -42,6 +42,17 @@ var (
 	// configuration load or reload.
 	ConfigReloadSuccessTime metric.Float64Gauge = noop.Float64Gauge{}
 )
+
+// IsFailureStatus reports whether a backend response with this status counts as
+// a failure of the backend. Most 4xx do not: they come from a bad query, or
+// from an endpoint that the backend does not have.
+func IsFailureStatus(code int) bool {
+	switch code {
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusTooManyRequests:
+		return true
+	}
+	return (code < 200 || code >= 300) && (code < 400 || code >= 500)
+}
 
 // RecordConfigReload records the outcome of a configuration load or reload
 // attempt on the config reload gauges.

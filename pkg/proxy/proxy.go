@@ -506,12 +506,14 @@ func (p *Proxy) fanoutRequest(w http.ResponseWriter, r *http.Request, fn transfo
 			if err != nil {
 				requestSpan.RecordError(err)
 				requestSpan.SetStatus(codes.Error, "Error querying Loki instance")
-				// Record error count
-				metrics.RequestFailures.Add(upstreamCtx, 1, metric.WithAttributes(
-					attribute.String("path", r.Pattern),
-					attribute.String("method", r.Method),
-					attribute.String("server_group", instance.Name),
-				))
+				// Not a backend failure if another one failed first or the client left.
+				if ctx.Err() == nil {
+					metrics.RequestFailures.Add(upstreamCtx, 1, metric.WithAttributes(
+						attribute.String("path", r.Pattern),
+						attribute.String("method", r.Method),
+						attribute.String("server_group", instance.Name),
+					))
+				}
 				level.Error(p.logger).Log("msg", "Error querying Loki instance", "instance", instance.Name, "err", err)
 				return recordFailure(&proxyresponse.BackendError{
 					Err:         err,
@@ -542,6 +544,13 @@ func (p *Proxy) fanoutRequest(w http.ResponseWriter, r *http.Request, fn transfo
 					"instance", instance.Name,
 					"status", resp.StatusCode,
 				)
+				if metrics.IsFailureStatus(resp.StatusCode) {
+					metrics.RequestFailures.Add(upstreamCtx, 1, metric.WithAttributes(
+						attribute.String("path", r.Pattern),
+						attribute.String("method", r.Method),
+						attribute.String("server_group", instance.Name),
+					))
+				}
 
 				// drain the body
 				bodyBytes, err := io.ReadAll(resp.Body)
@@ -567,11 +576,13 @@ func (p *Proxy) fanoutRequest(w http.ResponseWriter, r *http.Request, fn transfo
 			if err != nil {
 				requestSpan.RecordError(err)
 				requestSpan.SetStatus(codes.Error, "Failed to read upstream response body")
-				metrics.RequestFailures.Add(upstreamCtx, 1, metric.WithAttributes(
-					attribute.String("path", r.Pattern),
-					attribute.String("method", r.Method),
-					attribute.String("server_group", instance.Name),
-				))
+				if ctx.Err() == nil {
+					metrics.RequestFailures.Add(upstreamCtx, 1, metric.WithAttributes(
+						attribute.String("path", r.Pattern),
+						attribute.String("method", r.Method),
+						attribute.String("server_group", instance.Name),
+					))
+				}
 				level.Error(p.logger).Log("msg", "Failed to read upstream response body", "instance", instance.Name, "err", err)
 				return recordFailure(&proxyresponse.BackendError{
 					Err:         err,

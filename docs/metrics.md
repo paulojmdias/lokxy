@@ -20,7 +20,7 @@ scrape_configs:
 |---|---|---|
 | `lokxy_request_count_total` | counter | Requests sent to backends |
 | `lokxy_request_duration_seconds` | histogram | Time until a backend's response headers arrive |
-| `lokxy_request_failures_total` | counter | Requests that got no usable response, such as connection errors and timeouts |
+| `lokxy_request_failures_total` | counter | Requests that got no usable response, such as connection errors, timeouts and `5xx` responses |
 | `lokxy_request_degraded_total` | counter | Failures that did not fail the query |
 
 They count requests to backends, not requests from clients: one query over three backends adds three.
@@ -32,9 +32,12 @@ Each one has these labels:
 | `path` | The route, such as `/loki/api/v1/label/{name}/values`. `/` is any path without a [route of its own](api.md#other-paths). |
 | `method` | The HTTP method |
 
-`lokxy_request_failures_total` does not count error responses. A backend that answers with a `500` does
-not raise it. For a required backend, look at the `Backend returned error response` line in the Lokxy
-log.
+Of the error responses, `lokxy_request_failures_total` counts `5xx`, `401`, `403` and `429`. It does not
+count other `4xx` responses, which usually come from a bad query, or requests that stopped because
+another backend failed or the client left. The `Backend returned error response` line in the Lokxy log
+has the status of every error response.
+
+> In v0.9.0, this metric counts no error responses to queries, but it does count the stopped requests.
 
 ### lokxy_request_degraded_total
 
@@ -58,7 +61,7 @@ Slowest backends, 95th percentile:
 histogram_quantile(0.95, sum by (server_group, le) (rate(lokxy_request_duration_seconds_bucket[5m])))
 ```
 
-Backends that Lokxy cannot reach:
+Backends that are failing:
 
 ```text
 sum by (server_group) (rate(lokxy_request_failures_total[5m])) > 0
