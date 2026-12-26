@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"reflect"
 	"sync/atomic"
 	"time"
 
@@ -78,6 +79,10 @@ func LoadConfig(configFile string) (*Config, error) {
 	var config Config
 	err = yaml.Unmarshal(data, &config)
 	if err != nil {
+		return nil, err
+	}
+
+	if err := expandEnv(reflect.ValueOf(&config), ""); err != nil {
 		return nil, err
 	}
 
