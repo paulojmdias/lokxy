@@ -59,10 +59,13 @@ func HandleLokiQueries(_ context.Context, w http.ResponseWriter, results <-chan 
 		}
 
 		// Single parse into loghttp.QueryResponse
-		var queryResult loghttp.QueryResponse
-		if err := json.Unmarshal(bodyBytes, &queryResult); err != nil {
-			level.Error(logger).Log("msg", "Failed to unmarshal into loghttp.QueryResponse", "err", err)
-			continue
+		queryResult := backendResp.Query
+		if queryResult == nil {
+			queryResult = &loghttp.QueryResponse{}
+			if err := json.Unmarshal(bodyBytes, queryResult); err != nil {
+				level.Error(logger).Log("msg", "Failed to unmarshal into loghttp.QueryResponse", "err", err)
+				continue
+			}
 		}
 
 		// Extract encodingFlags only when the field is present in the raw

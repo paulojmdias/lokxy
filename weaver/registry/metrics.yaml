@@ -100,3 +100,24 @@ groups:
     unit: s
     stability: development
     brief: Unix timestamp of the last successful configuration reload
+
+  - id: metric.lokxy.feature_gate.enabled
+    type: metric
+    metric_name: lokxy_feature_gate_enabled
+    instrument: gauge
+    unit: "1"
+    stability: development
+    brief: Whether a feature gate is on (1) or off (0)
+    attributes:
+      - id: gate
+        type: string
+        stability: development
+        brief: Name of the feature gate
+        examples: ["some.gate"]
+        requirement_level: required
+      - id: stage
+        type: string
+        stability: development
+        brief: Stage of the feature gate
+        examples: ["alpha", "beta", "stable"]
+        requirement_level: required

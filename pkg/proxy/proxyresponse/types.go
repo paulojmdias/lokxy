@@ -6,6 +6,7 @@ import (
 
 	"github.com/go-kit/log"
 	"github.com/go-kit/log/level"
+	"github.com/grafana/loki/v3/pkg/loghttp"
 )
 
 // BackendResponse wraps an HTTP response with metadata about the backend
@@ -13,6 +14,9 @@ type BackendResponse struct {
 	Response    *http.Response
 	BackendName string
 	BackendURL  string
+	// Query is the decoded response of a backend that answered in protobuf. The
+	// body is then empty.
+	Query *loghttp.QueryResponse
 }
 
 var _ error = (*BackendError)(nil)

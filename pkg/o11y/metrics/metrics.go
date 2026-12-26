@@ -41,6 +41,9 @@ var (
 	// ConfigReloadSuccessTime holds the Unix timestamp of the last successful
 	// configuration load or reload.
 	ConfigReloadSuccessTime metric.Float64Gauge = noop.Float64Gauge{}
+
+	// FeatureGateEnabled reports whether each feature gate is on (1) or off (0).
+	FeatureGateEnabled metric.Int64Gauge = noop.Int64Gauge{}
 )
 
 // RecordConfigReload records the outcome of a configuration load or reload
@@ -148,6 +151,13 @@ func createMetrics() error {
 	)
 	if err != nil {
 		return fmt.Errorf("failed to create ConfigReloadSuccessTime metric: %w", err)
+	}
+
+	FeatureGateEnabled, err = meter.Int64Gauge("lokxy_feature_gate_enabled",
+		metric.WithDescription("Whether a feature gate is on"),
+	)
+	if err != nil {
+		return fmt.Errorf("failed to create FeatureGateEnabled metric: %w", err)
 	}
 	return nil
 }

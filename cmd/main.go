@@ -19,6 +19,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/paulojmdias/lokxy/pkg/config"
+	"github.com/paulojmdias/lokxy/pkg/featuregates"
 	"github.com/paulojmdias/lokxy/pkg/o11y/logging"
 	"github.com/paulojmdias/lokxy/pkg/o11y/metrics"
 	traces "github.com/paulojmdias/lokxy/pkg/o11y/tracing"
@@ -48,6 +49,7 @@ func main() {
 	flag.StringVar(&opts.metricsAddr, "metrics-addr", ":9091", "Address to bind the Prometheus metrics server")
 	flag.BoolVar(&opts.enableLifecycle, "enable-lifecycle", false, "Enable reloading the configuration via the /-/reload HTTP endpoint")
 	flag.BoolVar(&opts.watchConfig, "config.watch", false, "Watch the configuration file and reload it automatically when it changes")
+	featuregates.RegisterFlag(flag.CommandLine, featuregates.Registry)
 	flag.Parse()
 
 	// Load configuration
@@ -154,6 +156,7 @@ func run(ctx context.Context, logger kitlog.Logger, cfg *config.Config, opts run
 		return fmt.Errorf("failed to build proxy: %w", err)
 	}
 	metrics.RecordConfigReload(ctx, true)
+	featuregates.Report(ctx, featuregates.Registry, logger)
 
 	rl := &reloader{
 		path:    opts.configPath,
