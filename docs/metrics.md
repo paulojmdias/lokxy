@@ -37,8 +37,6 @@ count other `4xx` responses, which usually come from a bad query, or requests th
 another backend failed or the client left. The `Backend returned error response` line in the Lokxy log
 has the status of every error response.
 
-> In v0.9.0, this metric counts no error responses to queries, but it does count the stopped requests.
-
 ### lokxy_request_degraded_total
 
 This one counts every failure of an [optional backend](partial-results.md), error responses included.
