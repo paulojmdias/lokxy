@@ -74,15 +74,18 @@ func benchmarkFanOut(b *testing.B, n int, path, respBody string) {
 	}
 }
 
+// backendCounts are the fan-out sizes the benchmarks run with.
+var backendCounts = []struct {
+	name string
+	n    int
+}{
+	{"1backend", 1},
+	{"2backends", 2},
+	{"5backends", 5},
+}
+
 func BenchmarkProxy_Labels_FanOut(b *testing.B) {
-	for _, tc := range []struct {
-		name string
-		n    int
-	}{
-		{"1backend", 1},
-		{"2backends", 2},
-		{"5backends", 5},
-	} {
+	for _, tc := range backendCounts {
 		b.Run(tc.name, func(b *testing.B) {
 			benchmarkFanOut(b, tc.n, "/loki/api/v1/labels", benchLabelsJSON)
 		})
@@ -90,14 +93,7 @@ func BenchmarkProxy_Labels_FanOut(b *testing.B) {
 }
 
 func BenchmarkProxy_QueryRange_Streams_FanOut(b *testing.B) {
-	for _, tc := range []struct {
-		name string
-		n    int
-	}{
-		{"1backend", 1},
-		{"2backends", 2},
-		{"5backends", 5},
-	} {
+	for _, tc := range backendCounts {
 		b.Run(tc.name, func(b *testing.B) {
 			benchmarkFanOut(b, tc.n, "/loki/api/v1/query_range", benchQueryRangeJSON)
 		})
@@ -135,7 +131,7 @@ func BenchmarkCustomRoundTripper_GzipBody(b *testing.B) {
 	inner := roundTripFunc(func(_ *http.Request) (*http.Response, error) {
 		return &http.Response{
 			StatusCode: http.StatusOK,
-			Header:     http.Header{"Content-Encoding": []string{"gzip"}},
+			Header:     gzipHeader(),
 			Body:       io.NopCloser(bytes.NewReader(gzBytes)),
 		}, nil
 	})
@@ -157,14 +153,7 @@ func BenchmarkCustomRoundTripper_GzipBody(b *testing.B) {
 func BenchmarkProxy_Labels_ConnectionReuse(b *testing.B) {
 	// Measures fan-out performance where connection pool tuning matters.
 	// With proper pool settings, connections are reused across iterations.
-	for _, tc := range []struct {
-		name string
-		n    int
-	}{
-		{"1backend", 1},
-		{"2backends", 2},
-		{"5backends", 5},
-	} {
+	for _, tc := range backendCounts {
 		b.Run(tc.name, func(b *testing.B) {
 			benchmarkFanOut(b, tc.n, "/loki/api/v1/labels", benchLabelsJSON)
 		})
@@ -172,14 +161,7 @@ func BenchmarkProxy_Labels_ConnectionReuse(b *testing.B) {
 }
 
 func BenchmarkProxy_QueryRange_ConnectionReuse(b *testing.B) {
-	for _, tc := range []struct {
-		name string
-		n    int
-	}{
-		{"1backend", 1},
-		{"2backends", 2},
-		{"5backends", 5},
-	} {
+	for _, tc := range backendCounts {
 		b.Run(tc.name, func(b *testing.B) {
 			benchmarkFanOut(b, tc.n, "/loki/api/v1/query_range", benchQueryRangeJSON)
 		})

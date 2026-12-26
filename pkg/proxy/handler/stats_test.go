@@ -13,6 +13,8 @@ import (
 	"github.com/paulojmdias/lokxy/pkg/proxy/proxyresponse"
 )
 
+const emptyStatsBody = `{"streams": 0, "chunks": 0, "bytes": 0, "entries": 0}`
+
 type statsResponse struct {
 	Streams int `json:"streams"`
 	Chunks  int `json:"chunks"`
@@ -88,7 +90,7 @@ func TestHandleLokiStats_MultipleResponses(t *testing.T) {
 func TestHandleLokiStats_EmptyStats(t *testing.T) {
 	logger := log.NewNopLogger()
 
-	body := `{"streams": 0, "chunks": 0, "bytes": 0, "entries": 0}`
+	body := emptyStatsBody
 
 	results := make(chan *proxyresponse.BackendResponse, 1)
 	rec := httptest.NewRecorder()
@@ -215,9 +217,9 @@ func TestHandleLokiStats_MixedZeroAndNonZero(t *testing.T) {
 	logger := log.NewNopLogger()
 
 	responses := []string{
-		`{"streams": 0, "chunks": 0, "bytes": 0, "entries": 0}`,
+		emptyStatsBody,
 		`{"streams": 10, "chunks": 100, "bytes": 1000, "entries": 500}`,
-		`{"streams": 0, "chunks": 0, "bytes": 0, "entries": 0}`,
+		emptyStatsBody,
 	}
 
 	results := make(chan *proxyresponse.BackendResponse, len(responses))

@@ -57,16 +57,19 @@ func makeResults(n int, body string) <-chan *proxyresponse.BackendResponse {
 	return ch
 }
 
+// backendCounts are the fan-out sizes the benchmarks run with.
+var backendCounts = []struct {
+	name string
+	n    int
+}{
+	{"1backend", 1},
+	{"2backends", 2},
+	{"5backends", 5},
+}
+
 func BenchmarkHandleLokiLabels(b *testing.B) {
 	logger := log.NewNopLogger()
-	for _, tc := range []struct {
-		name string
-		n    int
-	}{
-		{"1backend", 1},
-		{"2backends", 2},
-		{"5backends", 5},
-	} {
+	for _, tc := range backendCounts {
 		b.Run(tc.name, func(b *testing.B) {
 			b.ReportAllocs()
 			for range b.N {
@@ -87,17 +90,10 @@ func BenchmarkHandleLokiQueries(b *testing.B) {
 		name string
 		body string
 	}{
-		{"streams", benchStreamsBody},
+		{keyStreams, benchStreamsBody},
 		{"streams_with_flags", benchStreamsWithFlags},
 	} {
-		for _, tc := range []struct {
-			name string
-			n    int
-		}{
-			{"1backend", 1},
-			{"2backends", 2},
-			{"5backends", 5},
-		} {
+		for _, tc := range backendCounts {
 			b.Run(payload.name+"/"+tc.name, func(b *testing.B) {
 				b.ReportAllocs()
 				for range b.N {
@@ -115,14 +111,7 @@ func BenchmarkHandleLokiQueries(b *testing.B) {
 
 func BenchmarkHandleLokiSeries(b *testing.B) {
 	logger := log.NewNopLogger()
-	for _, tc := range []struct {
-		name string
-		n    int
-	}{
-		{"1backend", 1},
-		{"2backends", 2},
-		{"5backends", 5},
-	} {
+	for _, tc := range backendCounts {
 		b.Run(tc.name, func(b *testing.B) {
 			b.ReportAllocs()
 			for range b.N {

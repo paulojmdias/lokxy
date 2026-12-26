@@ -34,6 +34,22 @@ import (
 // createHTTPClient to fail.
 const nonexistentCAFile = "/nonexistent/ca.pem"
 
+const (
+	labelsPath     = "/loki/api/v1/labels"
+	queryPath      = "/loki/api/v1/query"
+	queryRangePath = "/loki/api/v1/query_range"
+
+	testGroup      = "loki1"
+	testLokiURL    = "http://localhost:3100"
+	testLokiTLSURL = "https://localhost:3100"
+
+	emptyVectorBody = `{"status":"success","data":{"resultType":"vector","result":[]}}`
+)
+
+func gzipHeader() http.Header {
+	return http.Header{"Content-Encoding": []string{"gzip"}}
+}
+
 // mustMux builds a Proxy from config and returns a serve mux with the
 // lifecycle endpoint disabled, failing the test on construction errors.
 func mustMux(tb testing.TB, logger log.Logger, config *cfg.Config) *http.ServeMux {
@@ -91,7 +107,7 @@ func TestProxy_ApiRoute_FanOutAndAggregateHook(t *testing.T) {
 	logger := log.NewNopLogger()
 
 	s1 := mkUpstreamServer(t, map[string]http.HandlerFunc{
-		"/loki/api/v1/labels": func(w http.ResponseWriter, _ *http.Request) {
+		labelsPath: func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			io.WriteString(w, `{"status": "success", "data":["a", "b"]}`)
 		},
@@ -99,7 +115,7 @@ func TestProxy_ApiRoute_FanOutAndAggregateHook(t *testing.T) {
 	defer s1.Close()
 
 	s2 := mkUpstreamServer(t, map[string]http.HandlerFunc{
-		"/loki/api/v1/labels": func(w http.ResponseWriter, _ *http.Request) {
+		labelsPath: func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			io.WriteString(w, `{"status": "success", "data":["c", "b"]}`)
 		},
@@ -200,7 +216,7 @@ func TestProxy_FanOut_POSTBodyReused(t *testing.T) {
 	logger := log.NewNopLogger()
 
 	var got1, got2 string
-	up := "/loki/api/v1/query"
+	up := queryPath
 	s1 := mkUpstreamServer(t, map[string]http.HandlerFunc{
 		up: func(w http.ResponseWriter, r *http.Request) {
 			defer r.Body.Close()
@@ -239,7 +255,7 @@ func TestProxy_FanOut_POSTBodyReused(t *testing.T) {
 func TestProxy_QueryRange_SlowStreamingBody_NotCanceledBeforeMerge(t *testing.T) {
 	logger := log.NewNopLogger()
 
-	up := "/loki/api/v1/query_range"
+	up := queryRangePath
 
 	var slowCanceled atomic.Bool
 	var slowFinalWriteErr atomic.Bool
@@ -300,7 +316,7 @@ func TestProxy_UpstreamHeadersInjected(t *testing.T) {
 	logger := log.NewNopLogger()
 
 	var seen string
-	up := "/loki/api/v1/labels"
+	up := labelsPath
 	s1 := mkUpstreamServer(t, map[string]http.HandlerFunc{
 		up: func(w http.ResponseWriter, r *http.Request) {
 			seen = r.Header.Get("X-Lokxy")
@@ -382,7 +398,7 @@ func TestProxy_AllBackendsFailWithError(t *testing.T) {
 	errorBody := `{"status":"error","error":"parse error"}`
 
 	s1 := mkUpstreamServer(t, map[string]http.HandlerFunc{
-		"/loki/api/v1/query": func(w http.ResponseWriter, _ *http.Request) {
+		queryPath: func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusBadRequest)
 			io.WriteString(w, errorBody)
 		},
@@ -390,7 +406,7 @@ func TestProxy_AllBackendsFailWithError(t *testing.T) {
 	defer s1.Close()
 
 	s2 := mkUpstreamServer(t, map[string]http.HandlerFunc{
-		"/loki/api/v1/query": func(w http.ResponseWriter, _ *http.Request) {
+		queryPath: func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusBadRequest)
 			io.WriteString(w, errorBody)
 		},
@@ -426,7 +442,7 @@ func TestProxy_AnyBackendFailure_ReturnsError(t *testing.T) {
 
 	// Only failing backend - to ensure deterministic behavior
 	s1 := mkUpstreamServer(t, map[string]http.HandlerFunc{
-		"/loki/api/v1/labels": func(w http.ResponseWriter, _ *http.Request) {
+		labelsPath: func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusInternalServerError)
 			io.WriteString(w, errorBody)
 		},
@@ -496,14 +512,14 @@ func TestProxy_IgnoreError_PartialResultsNoWarning(t *testing.T) {
 	logger := log.NewNopLogger()
 
 	s1 := mkUpstreamServer(t, map[string]http.HandlerFunc{
-		"/loki/api/v1/query_range": func(w http.ResponseWriter, _ *http.Request) {
+		queryRangePath: func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			io.WriteString(w, streamResultBody)
 		},
 	})
 	defer s1.Close()
 	s2 := mkUpstreamServer(t, map[string]http.HandlerFunc{
-		"/loki/api/v1/query_range": func(w http.ResponseWriter, _ *http.Request) {
+		queryRangePath: func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusInternalServerError)
 			io.WriteString(w, "boom")
 		},
@@ -528,14 +544,14 @@ func TestProxy_DowngradeError_SurfacesWarning(t *testing.T) {
 	logger := log.NewNopLogger()
 
 	s1 := mkUpstreamServer(t, map[string]http.HandlerFunc{
-		"/loki/api/v1/query_range": func(w http.ResponseWriter, _ *http.Request) {
+		queryRangePath: func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			io.WriteString(w, streamResultBody)
 		},
 	})
 	defer s1.Close()
 	s2 := mkUpstreamServer(t, map[string]http.HandlerFunc{
-		"/loki/api/v1/query_range": func(w http.ResponseWriter, _ *http.Request) {
+		queryRangePath: func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusInternalServerError)
 			io.WriteString(w, "boom")
 		},
@@ -566,9 +582,9 @@ func TestProxy_AllOptionalGroupsFail_ForwardsError(t *testing.T) {
 		w.WriteHeader(http.StatusInternalServerError)
 		io.WriteString(w, "boom")
 	}
-	s1 := mkUpstreamServer(t, map[string]http.HandlerFunc{"/loki/api/v1/query_range": fail})
+	s1 := mkUpstreamServer(t, map[string]http.HandlerFunc{queryRangePath: fail})
 	defer s1.Close()
-	s2 := mkUpstreamServer(t, map[string]http.HandlerFunc{"/loki/api/v1/query_range": fail})
+	s2 := mkUpstreamServer(t, map[string]http.HandlerFunc{queryRangePath: fail})
 	defer s2.Close()
 
 	cfg := mkConfig(s1.URL, s2.URL)
@@ -595,7 +611,7 @@ func TestRoundTrip_GzipDecompression(t *testing.T) {
 	inner := roundTripFunc(func(_ *http.Request) (*http.Response, error) {
 		return &http.Response{
 			StatusCode: http.StatusOK,
-			Header:     http.Header{"Content-Encoding": []string{"gzip"}},
+			Header:     gzipHeader(),
 			Body:       io.NopCloser(bytes.NewReader(gzipped)),
 		}, nil
 	})
@@ -612,14 +628,14 @@ func TestRoundTrip_GzipDecompression(t *testing.T) {
 }
 
 func TestCreateHTTPClient_NoTLS(t *testing.T) {
-	sg := cfg.ServerGroup{Name: "loki1", URL: "http://localhost:3100"}
+	sg := cfg.ServerGroup{Name: testGroup, URL: testLokiURL}
 	client, err := createHTTPClient(sg, log.NewNopLogger())
 	require.NoError(t, err)
 	require.NotNil(t, client)
 }
 
 func TestCreateHTTPClient_InsecureSkipVerify(t *testing.T) {
-	sg := cfg.ServerGroup{Name: "loki1", URL: "https://localhost:3100"}
+	sg := cfg.ServerGroup{Name: testGroup, URL: testLokiTLSURL}
 	sg.HTTPClientConfig.TLSConfig.InsecureSkipVerify = true
 
 	client, err := createHTTPClient(sg, log.NewNopLogger())
@@ -629,12 +645,12 @@ func TestCreateHTTPClient_InsecureSkipVerify(t *testing.T) {
 
 func TestEmptyResultsAreLists(t *testing.T) {
 	for name, tc := range map[string]struct{ path, body string }{
-		"vector":       {"/loki/api/v1/query", `{"status":"success","data":{"resultType":"vector","result":[]}}`},
-		"matrix":       {"/loki/api/v1/query_range", `{"status":"success","data":{"resultType":"matrix","result":[]}}`},
-		"streams":      {"/loki/api/v1/query_range", `{"status":"success","data":{"resultType":"streams","result":[]}}`},
+		"vector":       {queryPath, emptyVectorBody},
+		"matrix":       {queryRangePath, `{"status":"success","data":{"resultType":"matrix","result":[]}}`},
+		"streams":      {queryRangePath, `{"status":"success","data":{"resultType":"streams","result":[]}}`},
 		"series":       {"/loki/api/v1/series", `{"status":"success","data":[]}`},
-		"volume":       {"/loki/api/v1/index/volume", `{"status":"success","data":{"resultType":"vector","result":[]}}`},
-		"volume_range": {"/loki/api/v1/index/volume_range", `{"status":"success","data":{"resultType":"vector","result":[]}}`},
+		"volume":       {"/loki/api/v1/index/volume", emptyVectorBody},
+		"volume_range": {"/loki/api/v1/index/volume_range", emptyVectorBody},
 	} {
 		t.Run(name, func(t *testing.T) {
 			srv := mkUpstreamServer(t, map[string]http.HandlerFunc{
@@ -652,7 +668,7 @@ func TestEmptyResultsAreLists(t *testing.T) {
 }
 
 func TestCreateHTTPClient_InvalidCAFile(t *testing.T) {
-	sg := cfg.ServerGroup{Name: "loki1", URL: "https://localhost:3100"}
+	sg := cfg.ServerGroup{Name: testGroup, URL: testLokiTLSURL}
 	sg.HTTPClientConfig.TLSConfig.CAFile = nonexistentCAFile
 
 	_, err := createHTTPClient(sg, log.NewNopLogger())
@@ -660,7 +676,7 @@ func TestCreateHTTPClient_InvalidCAFile(t *testing.T) {
 }
 
 func TestCreateHTTPClient_InvalidCertKeyPair(t *testing.T) {
-	sg := cfg.ServerGroup{Name: "loki1", URL: "https://localhost:3100"}
+	sg := cfg.ServerGroup{Name: testGroup, URL: testLokiTLSURL}
 	sg.HTTPClientConfig.TLSConfig.CertFile = "/nonexistent/cert.pem"
 	sg.HTTPClientConfig.TLSConfig.KeyFile = "/nonexistent/key.pem"
 
@@ -676,7 +692,7 @@ func TestForwardFirstResponse_MultipleBackends(t *testing.T) {
 
 	results := make(chan *proxyresponse.BackendResponse, 2)
 	results <- &proxyresponse.BackendResponse{
-		BackendName: "loki1",
+		BackendName: testGroup,
 		Response: &http.Response{
 			StatusCode: http.StatusOK,
 			Header:     http.Header{"X-From": []string{"loki1"}},
@@ -746,7 +762,7 @@ func TestProxyHandler_HTTPClientCreationFailure(t *testing.T) {
 		ServerGroups: []cfg.ServerGroup{
 			{
 				Name: "badCA",
-				URL:  "http://localhost:3100",
+				URL:  testLokiURL,
 				HTTPClientConfig: func() cfg.HTTPClientConfig {
 					hc := cfg.HTTPClientConfig{}
 					hc.TLSConfig.CAFile = nonexistentCAFile
@@ -874,7 +890,7 @@ func TestRoundTrip_GzipNewReaderError(t *testing.T) {
 	inner := roundTripFunc(func(_ *http.Request) (*http.Response, error) {
 		return &http.Response{
 			StatusCode: http.StatusOK,
-			Header:     http.Header{"Content-Encoding": []string{"gzip"}},
+			Header:     gzipHeader(),
 			Body:       io.NopCloser(strings.NewReader("not gzip data")),
 		}, nil
 	})
@@ -889,7 +905,7 @@ func TestRoundTrip_GzipNewReaderError(t *testing.T) {
 func TestCreateHTTPClient_ConnectionPoolSettings(t *testing.T) {
 	sg := cfg.ServerGroup{
 		Name:    "pool-test",
-		URL:     "http://localhost:3100",
+		URL:     testLokiURL,
 		Timeout: 5,
 	}
 
@@ -915,7 +931,7 @@ func TestCreateHTTPClient_ConnectionPoolSettings(t *testing.T) {
 func TestCreateHTTPClient_ExplicitResponseHeaderTimeout(t *testing.T) {
 	sg := cfg.ServerGroup{
 		Name:    "rht-test",
-		URL:     "http://localhost:3100",
+		URL:     testLokiURL,
 		Timeout: 30,
 	}
 	sg.HTTPClientConfig.Transport.ResponseHeaderTimeout = 10 * time.Second
@@ -997,7 +1013,7 @@ func TestFanout_NoHeaderLoggingWhenDebugOff(t *testing.T) {
 	logger = level.NewFilter(logger, level.AllowInfo())
 
 	srv := mkUpstreamServer(t, map[string]http.HandlerFunc{
-		"/loki/api/v1/labels": func(w http.ResponseWriter, _ *http.Request) {
+		labelsPath: func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, `{"status":"success","data":["app"]}`)
 		},
@@ -1022,7 +1038,7 @@ func TestFanout_HeaderLoggingRedactsSensitiveValues(t *testing.T) {
 	logger = level.NewFilter(logger, level.AllowDebug())
 
 	srv := mkUpstreamServer(t, map[string]http.HandlerFunc{
-		"/loki/api/v1/labels": func(w http.ResponseWriter, _ *http.Request) {
+		labelsPath: func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, `{"status":"success","data":["app"]}`)
 		},

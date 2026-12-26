@@ -55,10 +55,7 @@ func HandleLokiLabels(_ context.Context, w http.ResponseWriter, results <-chan *
 	sort.Strings(finalLabelValues)
 
 	// Encode the final response
-	finalResponse := map[string]any{
-		"status": "success",
-		"data":   finalLabelValues,
-	}
+	finalResponse := lokiResponse{Data: finalLabelValues, Status: statusSuccess}
 
 	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(finalResponse); err != nil {

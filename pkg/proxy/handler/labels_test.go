@@ -152,11 +152,8 @@ func TestHandleLokiLabels_DuplicateLabelsAcrossBackends(t *testing.T) {
 	logger := log.NewNopLogger()
 
 	// All backends return same labels - should deduplicate
-	responses := []string{
-		`{"status": "success", "data": ["app", "job"]}`,
-		`{"status": "success", "data": ["app", "job"]}`,
-		`{"status": "success", "data": ["app", "job"]}`,
-	}
+	body := `{"status": "success", "data": ["app", "job"]}`
+	responses := []string{body, body, body}
 
 	results := make(chan *proxyresponse.BackendResponse, len(responses))
 	for _, respBody := range responses {

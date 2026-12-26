@@ -15,7 +15,6 @@ func TestConfigureLogger(t *testing.T) {
 		name   string
 		config config.LoggerConfig
 		level  level.Value
-		format string
 	}{
 		{
 			name: "info level with json format",
@@ -23,8 +22,7 @@ func TestConfigureLogger(t *testing.T) {
 				Level:  "info",
 				Format: "json",
 			},
-			level:  level.InfoValue(),
-			format: "json",
+			level: level.InfoValue(),
 		},
 		{
 			name: "debug level with logfmt format",
@@ -32,8 +30,7 @@ func TestConfigureLogger(t *testing.T) {
 				Level:  "debug",
 				Format: "logfmt",
 			},
-			level:  level.DebugValue(),
-			format: "logfmt",
+			level: level.DebugValue(),
 		},
 	}
 

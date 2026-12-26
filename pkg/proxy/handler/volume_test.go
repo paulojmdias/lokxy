@@ -255,7 +255,7 @@ func TestHandleLokiVolume_NilResponseBody(t *testing.T) {
 	logger := log.NewNopLogger()
 
 	results := make(chan *proxyresponse.BackendResponse, 1)
-	results <- &proxyresponse.BackendResponse{Response: nil, BackendName: "loki1"}
+	results <- &proxyresponse.BackendResponse{Response: nil, BackendName: testBackend1}
 	close(results)
 
 	w := httptest.NewRecorder()
@@ -327,7 +327,7 @@ func TestHandleLokiVolumeRange_NilResponseBody(t *testing.T) {
 	logger := log.NewNopLogger()
 
 	results := make(chan *proxyresponse.BackendResponse, 1)
-	results <- &proxyresponse.BackendResponse{Response: nil, BackendName: "loki1"}
+	results <- &proxyresponse.BackendResponse{Response: nil, BackendName: testBackend1}
 	close(results)
 
 	w := httptest.NewRecorder()

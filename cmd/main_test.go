@@ -203,6 +203,9 @@ server_groups:
 	require.NoError(t, err)
 }
 
+// freeLocalAddr lets the system pick a free port.
+const freeLocalAddr = "127.0.0.1:0"
+
 func TestRun_ListenerBindFailure(t *testing.T) {
 	// Occupy a port so the second bind attempt fails.
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -216,7 +219,7 @@ func TestRun_ListenerBindFailure(t *testing.T) {
 
 	ctx := t.Context()
 	// Pass the already-occupied address as the metrics bind address.
-	err = run(ctx, logger, cfg, runOptions{bindAddr: "127.0.0.1:0", metricsAddr: occupiedAddr})
+	err = run(ctx, logger, cfg, runOptions{bindAddr: freeLocalAddr, metricsAddr: occupiedAddr})
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "failed to start")
 }
@@ -230,7 +233,7 @@ func TestRun_ContextCancellation(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		done <- run(ctx, logger, cfg, runOptions{bindAddr: "127.0.0.1:0", metricsAddr: "127.0.0.1:0"})
+		done <- run(ctx, logger, cfg, runOptions{bindAddr: freeLocalAddr, metricsAddr: freeLocalAddr})
 	}()
 
 	// Let the servers start, then cancel.

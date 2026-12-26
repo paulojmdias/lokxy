@@ -143,7 +143,7 @@ func HandleLokiPatterns(ctx context.Context, w http.ResponseWriter, results <-ch
 	sort.Slice(out, func(i, j int) bool { return out[i].Pattern < out[j].Pattern })
 
 	final := LokiPatternsResponse{
-		Status: "success",
+		Status: statusSuccess,
 		Data:   out,
 	}
 
