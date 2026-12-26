@@ -147,8 +147,35 @@ whole response bodies. Your log lines end up in Lokxy's own logs, so use it only
 | `--metrics-addr` | `:9091` | Address of the [metrics](metrics.md) server |
 | `--enable-lifecycle` | `false` | Turn on the `/-/reload` endpoint |
 | `--config.watch` | `false` | Reload when the configuration file changes |
+| `--feature-gates` | none | Turn [feature gates](#feature-gates) on or off |
 
 `--enable-lifecycle` and `--config.watch` require Lokxy v0.10.0 or newer. See
 [reloading](reloading.md).
 
 Tracing is set up with [environment variables](tracing.md).
+
+## Feature gates
+
+Some changes, such as a different way to merge results, are behind a feature gate at first. You can
+then try the change, or go back to the old behavior, without changing the version of Lokxy.
+
+`--feature-gates` takes a comma-separated list. A `-` turns a gate off:
+
+```text
+--feature-gates=some.gate,-another.gate
+```
+
+| Stage | Default | Can you change it? |
+|---|---|---|
+| Alpha | off | Yes |
+| Beta | on | Yes |
+| Stable | on | No. The gate is removed in a later version. |
+
+Lokxy reads the gates when it starts, so a [reload](reloading.md) does not change them. It does not
+start with a gate that does not exist, so remove a gate from the flag when the changelog says that it
+is gone. To try a gate safely, turn it on in one replica and compare.
+
+When something only works with a gate, its section in these docs starts with a note that names the gate
+and says whether it is on by default.
+
+There are no feature gates yet.

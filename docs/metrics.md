@@ -50,6 +50,12 @@ Its extra `outcome` label is `ignored` for `ignore_error` and `downgraded` for `
 | `lokxy_config_last_reload_successful` | gauge | `1` if the last [reload](reloading.md) worked, `0` if it failed |
 | `lokxy_config_last_reload_success_timestamp_seconds` | gauge | Unix time of the last successful load |
 
+## Feature gates
+
+| Metric | Type | Description |
+|---|---|---|
+| `lokxy_feature_gate_enabled` | gauge | `1` if the [feature gate](configuration.md#feature-gates) in the `gate` label is on, `0` if it is off. The `stage` label has its stage. |
+
 ## Useful queries
 
 Slowest backends, 95th percentile:
