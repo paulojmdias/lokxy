@@ -431,6 +431,65 @@ func TestHandleLokiQueries_NoResponses(t *testing.T) {
 	require.Empty(t, result)
 }
 
+func TestHandleLokiQueries_CategorizeLabelsWithoutMetadata(t *testing.T) {
+	const (
+		categorized = `{"status":"success","data":{"resultType":"streams","encodingFlags":["categorize-labels"],"result":[{"stream":{"app":"a"},"values":[["1","line a",{}]]}],"stats":{}}}`
+		plain       = `{"status":"success","data":{"resultType":"streams","result":[{"stream":{"app":"b"},"values":[["2","line b"]]}],"stats":{}}}`
+	)
+
+	tests := []struct {
+		name   string
+		bodies []string
+		want   [][]any
+	}{
+		{
+			name:   "flag set keeps the empty object",
+			bodies: []string{categorized},
+			want:   [][]any{{"1", "line a", map[string]any{}}},
+		},
+		{
+			name:   "flag set by one backend applies to all lines",
+			bodies: []string{categorized, plain},
+			want:   [][]any{{"1", "line a", map[string]any{}}, {"2", "line b", map[string]any{}}},
+		},
+		{
+			name:   "no flag adds no object",
+			bodies: []string{plain},
+			want:   [][]any{{"2", "line b"}},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			results := make(chan *proxyresponse.BackendResponse, len(tt.bodies))
+			for _, body := range tt.bodies {
+				rec := httptest.NewRecorder()
+				rec.WriteString(body)
+				results <- wrapResponse(rec.Result())
+			}
+			close(results)
+
+			w := httptest.NewRecorder()
+			HandleLokiQueries(t.Context(), w, results, nil, log.NewNopLogger())
+
+			var response struct {
+				Data struct {
+					Result []struct {
+						Values [][]any `json:"values"`
+					} `json:"result"`
+				} `json:"data"`
+			}
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
+
+			var got [][]any
+			for _, stream := range response.Data.Result {
+				got = append(got, stream.Values...)
+			}
+			require.Equal(t, tt.want, got)
+		})
+	}
+}
+
 func TestHandleLokiQueries_MultipleEncodingFlagsDeduplication(t *testing.T) {
 	logger := log.NewNopLogger()
 

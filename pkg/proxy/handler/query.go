@@ -181,6 +181,10 @@ func HandleLokiQueries(_ context.Context, w http.ResponseWriter, results <-chan 
 
 	switch resultType {
 	case loghttp.ResultTypeStream:
+		// With categorize-labels, clients expect a metadata object on every
+		// line, even when it is empty.
+		_, categorized := encodingFlagsMap["categorize-labels"]
+
 		formattedResults := []map[string]any{}
 		for _, stream := range mergedStreams {
 			values := make([][]any, len(stream.Entries))
@@ -203,8 +207,7 @@ func HandleLokiQueries(_ context.Context, w http.ResponseWriter, results <-chan 
 					metadata["parsed"] = entry.Parsed
 				}
 
-				// If the metadata map is not empty, append it to the values
-				if len(metadata) > 0 {
+				if categorized || len(metadata) > 0 {
 					values[i] = append(values[i], metadata)
 				}
 			}

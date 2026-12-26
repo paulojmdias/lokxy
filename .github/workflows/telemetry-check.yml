@@ -18,7 +18,7 @@ jobs:
         uses: ./.github/actions/setup-go
 
       - name: Setup Weaver
-        uses: open-telemetry/weaver/.github/actions/setup-weaver@b53b64a67a6e6f452046471ccfc117d8f6db416b # v0.29.0
+        uses: open-telemetry/weaver/.github/actions/setup-weaver@5772036ba0f71414a09c2d57d1bd0eea05f726ef # v0.30.0
 
       - name: Validate telemetry schema
         # --future is omitted on purpose: it promotes warnings to errors, and the upstream
