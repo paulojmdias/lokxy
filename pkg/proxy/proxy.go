@@ -564,15 +564,20 @@ func (p *Proxy) fanoutRequest(w http.ResponseWriter, r *http.Request, fn transfo
 			}
 			respBodyBytes, err := io.ReadAll(resp.Body)
 			_ = resp.Body.Close()
+			// Unmatched routes forward the body as is, so it does not have to be JSON.
+			if err == nil && r.Pattern != "/" && !json.Valid(respBodyBytes) {
+				err = fmt.Errorf("response is not valid JSON (status %d, content type %q)",
+					resp.StatusCode, resp.Header.Get("Content-Type"))
+			}
 			if err != nil {
 				requestSpan.RecordError(err)
-				requestSpan.SetStatus(codes.Error, "Failed to read upstream response body")
+				requestSpan.SetStatus(codes.Error, "Failed to read or decode upstream response body")
 				metrics.RequestFailures.Add(upstreamCtx, 1, metric.WithAttributes(
 					attribute.String("path", r.Pattern),
 					attribute.String("method", r.Method),
 					attribute.String("server_group", instance.Name),
 				))
-				level.Error(p.logger).Log("msg", "Failed to read upstream response body", "instance", instance.Name, "err", err)
+				level.Error(p.logger).Log("msg", "Failed to read or decode upstream response body", "instance", instance.Name, "err", err)
 				return recordFailure(&proxyresponse.BackendError{
 					Err:         err,
 					BackendName: instance.Name,
