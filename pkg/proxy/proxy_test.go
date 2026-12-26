@@ -1089,3 +1089,121 @@ func TestMetricPathLabel_UsesRoutePattern(t *testing.T) {
 	require.Equal(t, "/loki/api/v1/label/{name}/values", found,
 		"path metric label must be the route template, not the resolved URL")
 }
+
+func TestRequestFailures(t *testing.T) {
+	answer := func(status int) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(status)
+			_, _ = io.WriteString(w, `{"status":"success","data":[]}`)
+		}
+	}
+	hang := func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }
+	contacted, responding := make(chan struct{}), make(chan struct{})
+
+	tests := []struct {
+		name     string
+		backends []http.HandlerFunc // sg1, sg2, ...
+		edit     func(*cfg.Config)
+		want     map[string]int64
+	}{
+		{
+			name:     "required backend answers 500",
+			backends: []http.HandlerFunc{answer(http.StatusInternalServerError)},
+			want:     map[string]int64{"sg1": 1},
+		},
+		{
+			name:     "optional backend answers 500",
+			backends: []http.HandlerFunc{answer(http.StatusInternalServerError), answer(http.StatusOK)},
+			edit:     func(c *cfg.Config) { c.ServerGroups[0].IgnoreError = true },
+			want:     map[string]int64{"sg1": 1},
+		},
+		{
+			name:     "bad query",
+			backends: []http.HandlerFunc{answer(http.StatusBadRequest)},
+			want:     map[string]int64{},
+		},
+		{
+			name: "healthy backend canceled because another one failed",
+			backends: []http.HandlerFunc{
+				func(w http.ResponseWriter, r *http.Request) {
+					<-contacted
+					answer(http.StatusInternalServerError)(w, r)
+				},
+				func(w http.ResponseWriter, r *http.Request) {
+					close(contacted)
+					hang(w, r)
+				},
+			},
+			want: map[string]int64{"sg1": 1},
+		},
+		{
+			name:     "backend timeout",
+			backends: []http.HandlerFunc{hang},
+			edit:     func(c *cfg.Config) { c.ServerGroups[0].Timeout = 1 },
+			want:     map[string]int64{"sg1": 1},
+		},
+		{
+			name: "backend drops the connection during the response",
+			backends: []http.HandlerFunc{func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Length", "100")
+				_, _ = io.WriteString(w, `{"status":`)
+			}},
+			want: map[string]int64{"sg1": 1},
+		},
+		{
+			name: "healthy backend canceled during the response",
+			backends: []http.HandlerFunc{
+				func(w http.ResponseWriter, r *http.Request) {
+					<-responding
+					answer(http.StatusInternalServerError)(w, r)
+				},
+				func(w http.ResponseWriter, r *http.Request) {
+					_, _ = io.WriteString(w, `{"status":`)
+					w.(http.Flusher).Flush()
+					close(responding)
+					hang(w, r)
+				},
+			},
+			want: map[string]int64{"sg1": 1},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			reader := sdkmetric.NewManualReader()
+			mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+			otel.SetMeterProvider(mp)
+			require.NoError(t, metrics.Reinitialize())
+			t.Cleanup(func() { _ = mp.Shutdown(context.Background()) })
+
+			var urls []string
+			for _, h := range tt.backends {
+				srv := mkUpstreamServer(t, map[string]http.HandlerFunc{"/loki/api/v1/labels": h})
+				t.Cleanup(srv.Close)
+				urls = append(urls, srv.URL)
+			}
+			config := mkConfig(urls...)
+			if tt.edit != nil {
+				tt.edit(config)
+			}
+			mustMux(t, log.NewNopLogger(), config).ServeHTTP(httptest.NewRecorder(),
+				httptest.NewRequest(http.MethodGet, "/loki/api/v1/labels", nil))
+
+			var rm metricdata.ResourceMetrics
+			require.NoError(t, reader.Collect(context.Background(), &rm))
+			got := map[string]int64{}
+			for _, sm := range rm.ScopeMetrics {
+				for _, m := range sm.Metrics {
+					if m.Name != "lokxy_request_failures_total" {
+						continue
+					}
+					for _, dp := range m.Data.(metricdata.Sum[int64]).DataPoints {
+						backend, _ := dp.Attributes.Value("server_group")
+						got[backend.AsString()] += dp.Value
+					}
+				}
+			}
+			require.Equal(t, tt.want, got)
+		})
+	}
+}
