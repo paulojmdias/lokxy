@@ -77,8 +77,8 @@ func TestRouteServerGroups(t *testing.T) {
 		get := httptest.NewRequest(http.MethodGet, "/loki/api/v1/query_range?"+form, nil)
 		post := httptest.NewRequest(http.MethodPost, "/loki/api/v1/query_range", nil)
 		groups := routeConfig("a", "b", "c", "d").ServerGroups
-		require.Equal(t, want, groupNames(routeServerGroups(groups, get, nil)), "GET %.100s", query)
-		require.Equal(t, want, groupNames(routeServerGroups(groups, post, []byte(form))), "POST %.100s", query)
+		require.Equal(t, want, groupNames(routeServerGroups(log.NewNopLogger(), groups, get, nil)), "GET %.100s", query)
+		require.Equal(t, want, groupNames(routeServerGroups(log.NewNopLogger(), groups, post, []byte(form))), "POST %.100s", query)
 	}
 }
 
@@ -97,16 +97,28 @@ func TestRouteServerGroups_Parameters(t *testing.T) {
 		"/loki/api/v1/label/cluster/values?start=1&query=" + us: "sg2 sg4",
 	} {
 		groups := routeConfig("a", "b", "c", "d").ServerGroups
-		require.Equal(t, want, groupNames(routeServerGroups(groups, httptest.NewRequest(http.MethodGet, target, nil), nil)), target)
+		require.Equal(t, want, groupNames(routeServerGroups(log.NewNopLogger(), groups, httptest.NewRequest(http.MethodGet, target, nil), nil)), target)
 	}
 
 	// Without match_labels, and when only other backends match, nothing changes.
 	groups := mkConfig("a", "b").ServerGroups
 	r := httptest.NewRequest(http.MethodGet, "/loki/api/v1/query?query="+eu, nil)
-	require.Equal(t, "sg1 sg2", groupNames(routeServerGroups(groups, r, nil)))
+	require.Equal(t, "sg1 sg2", groupNames(routeServerGroups(log.NewNopLogger(), groups, r, nil)))
 	groups[0].MatchLabels = map[string][]string{"cluster": {"x"}}
 	groups[1].MatchLabels = map[string][]string{"cluster": {"y"}}
-	require.Equal(t, "sg1 sg2", groupNames(routeServerGroups(groups, r, nil)))
+	require.Equal(t, "sg1 sg2", groupNames(routeServerGroups(log.NewNopLogger(), groups, r, nil)))
+}
+
+func TestRouteServerGroups_LogsSkipped(t *testing.T) {
+	for query, want := range map[string]string{
+		`{cluster="eu-1"}`: "level=info msg=\"Skipped backends\" path=/loki/api/v1/query skipped=sg2,sg3\n",
+		`{app="web"}`:      "",
+	} {
+		var logs strings.Builder
+		r := httptest.NewRequest(http.MethodGet, "/loki/api/v1/query?query="+url.QueryEscape(query), nil)
+		routeServerGroups(log.NewLogfmtLogger(&logs), routeConfig("a", "b", "c", "d").ServerGroups, r, nil)
+		require.Equal(t, want, logs.String(), query)
+	}
 }
 
 func groupNames(groups []cfg.ServerGroup) string {
@@ -196,7 +208,7 @@ func BenchmarkRouteServerGroups(b *testing.B) {
 		b.Run(name, func(b *testing.B) {
 			r := httptest.NewRequest(http.MethodGet, "/loki/api/v1/query_range?query="+url.QueryEscape(query), nil)
 			for b.Loop() {
-				routeServerGroups(groups, r, nil)
+				routeServerGroups(log.NewNopLogger(), groups, r, nil)
 			}
 		})
 	}

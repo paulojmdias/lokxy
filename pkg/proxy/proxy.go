@@ -264,7 +264,7 @@ func (p *Proxy) Handler() func(http.ResponseWriter, *http.Request) {
 		span := trace.SpanFromContext(r.Context())
 		span.SetAttributes(attribute.String("proxy.route_type", "websocket"))
 		config := *p.state.Load().config
-		config.ServerGroups = routeServerGroups(config.ServerGroups, r, nil)
+		config.ServerGroups = routeServerGroups(logger, config.ServerGroups, r, nil)
 		handler.HandleTailWebSocket(r.Context(), w, r, &config, logger)
 	})
 
@@ -420,8 +420,7 @@ func (p *Proxy) fanoutRequest(w http.ResponseWriter, r *http.Request, fn transfo
 	softErrs := make(chan softFailure, len(st.config.ServerGroups))
 	ctx := r.Context()
 
-	groups := routeServerGroups(st.config.ServerGroups, r, bodyBytes)
-	level.Debug(p.logger).Log("msg", "Selected backends", "selected", len(groups), "configured", len(st.config.ServerGroups))
+	groups := routeServerGroups(p.logger, st.config.ServerGroups, r, bodyBytes)
 
 	// Forward requests using the custom RoundTripper
 	wg, ctx := errgroup.WithContext(ctx)

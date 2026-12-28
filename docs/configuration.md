@@ -85,6 +85,10 @@ server_groups:
 - The same value can be in several backends. List it in each one, and queries for it go to all of them.
 - If some logs do not have the label, add an empty value: `cluster: [eu-west, ""]`.
 - With several labels, a query must be able to match all of them.
+- Skipped backends add nothing to the result. This matters for queries that return a value when there
+  are no logs, such as `absent_over_time` or `... or vector(1)`. With the example above,
+  `absent_over_time({cluster="eu-west"}[5m])` returns a value only when `loki-eu` has no such logs.
+  Without `match_labels`, it always returns one, because `loki-us` never has them.
 - Lokxy asks every backend when it cannot tell: for a backend without `match_labels`, a query without a
   stream selector, one with a comment (`#`) or a repetition such as `x{3}` in its selector, one over
   16 KB, and one that matches no backend.

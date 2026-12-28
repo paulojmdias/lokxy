@@ -235,7 +235,8 @@ func TestValidate_MatchLabelsWithoutValues(t *testing.T) {
 func TestValidate_MatchLabelsRegex(t *testing.T) {
 	for value, ok := range map[string]bool{
 		"eu-1": true, "eu.west_1": true, "team/app (prod)": true,
-		".+": false, ".*": false, "eu-.+": false, "eu|us": false, "eu-[12]": false, `eu-\d`: false, "^eu$": false,
+		"c++": true, "v1.2+build": true, "a|b": true, "eu-[12]": true, `eu-\d`: true,
+		".+": false, ".*": false, "eu-.+": false, "^eu": false, "eu$": false,
 	} {
 		config := &Config{ServerGroups: []ServerGroup{{Name: "loki1", URL: "http://localhost:3100", MatchLabels: map[string][]string{"cluster": {value}}}}}
 		if ok {

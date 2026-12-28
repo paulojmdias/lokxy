@@ -7,6 +7,8 @@ import (
 	"strings"
 	"text/scanner"
 
+	"github.com/go-kit/log"
+	"github.com/go-kit/log/level"
 	"github.com/prometheus/prometheus/model/labels"
 	"github.com/prometheus/prometheus/promql/parser"
 
@@ -20,21 +22,27 @@ var selectorParser = parser.NewParser(parser.Options{})
 
 // routeServerGroups leaves out the server groups whose match_labels show that
 // they cannot have data for the request. In doubt, it returns all of them.
-func routeServerGroups(groups []cfg.ServerGroup, r *http.Request, body []byte) []cfg.ServerGroup {
+func routeServerGroups(logger log.Logger, groups []cfg.ServerGroup, r *http.Request, body []byte) []cfg.ServerGroup {
 	if !slices.ContainsFunc(groups, func(sg cfg.ServerGroup) bool { return len(sg.MatchLabels) > 0 }) {
 		return groups
 	}
 
 	selectors := requestSelectors(r, body)
 	var matching []cfg.ServerGroup
+	var skipped []string
 	for _, sg := range groups {
 		if slices.ContainsFunc(selectors, func(s []*labels.Matcher) bool { return mayMatch(sg.MatchLabels, s) }) {
 			matching = append(matching, sg)
+		} else {
+			skipped = append(skipped, sg.Name)
 		}
 	}
 	// No selector, or no backend for it: let the backends answer.
 	if len(matching) == 0 {
 		return groups
+	}
+	if len(skipped) > 0 {
+		level.Info(logger).Log("msg", "Skipped backends", "path", r.URL.Path, "skipped", strings.Join(skipped, ","))
 	}
 	return matching
 }
@@ -116,11 +124,16 @@ func streamSelectors(query string) [][]*labels.Matcher {
 // selector. Labels that are not declared can have any value.
 func mayMatch(declared map[string][]string, selector []*labels.Matcher) bool {
 	for name, values := range declared {
-		if !slices.ContainsFunc(values, func(value string) bool {
-			return !slices.ContainsFunc(selector, func(m *labels.Matcher) bool {
-				return m.Name == name && !m.Matches(value)
-			})
-		}) {
+		if !slices.ContainsFunc(values, func(value string) bool { return valueMatches(name, value, selector) }) {
+			return false
+		}
+	}
+	return true
+}
+
+func valueMatches(name, value string, selector []*labels.Matcher) bool {
+	for _, m := range selector {
+		if m.Name == name && !m.Matches(value) {
 			return false
 		}
 	}
