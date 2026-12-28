@@ -34,6 +34,8 @@ linters:
           deny:
             - pkg: github.com/go-kit/kit/log
               desc: Use github.com/go-kit/log instead of github.com/go-kit/kit/log
+    goconst:
+      ignore-map-keys: true
     testifylint:
       enable-all: true
   exclusions:
@@ -46,6 +48,7 @@ linters:
     rules:
       - linters:
           - errcheck
+          - goconst
         path: (.+)_test\.go
       - path: (.+)\.go$
         text: Error return value of .*log\.Logger\)\.Log\x60 is not checked
@@ -71,7 +74,9 @@ formatters:
       - examples$
   settings:
     gofumpt:
-      extra-rules: true
+      extra:
+        group-params: true
+        clothe-returns: true
     goimports:
       local-prefixes:
         - github.com/paulojmdias/lokxy
