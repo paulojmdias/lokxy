@@ -15,5 +15,5 @@ runs:
           ~/go/pkg/mod
           ~/.cache/go-build
           ~/.cache/golangci-lint
-        key: go-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum', 'Makefile') }}
+        key: go-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum', 'internal/tools/go.sum', 'Makefile') }}
         restore-keys: go-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-
