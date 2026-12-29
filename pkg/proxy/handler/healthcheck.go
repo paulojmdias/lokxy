@@ -49,9 +49,9 @@ func WriteGrafanaHealthCheckResponse(w http.ResponseWriter, r *http.Request, log
 	}
 
 	response := map[string]any{
-		"status": "success",
+		"status": statusSuccess,
 		"data": map[string]any{
-			"resultType": "vector",
+			"resultType": resultTypeVector,
 			"result": []map[string]any{
 				{
 					"metric": map[string]string{},
