@@ -5,10 +5,13 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -86,6 +89,80 @@ func mkConfig(urls ...string) *cfg.Config {
 }
 
 // ---------- tests ----------
+
+func TestRetryDial(t *testing.T) {
+	errDial := errors.New("connection refused")
+	for name, tt := range map[string]struct {
+		failures  int
+		dialErr   error
+		cancel    bool
+		wantCalls int
+		wantErr   error
+	}{
+		"first try works":        {failures: 0, wantCalls: 1},
+		"second try works":       {failures: 1, dialErr: errDial, wantCalls: 2},
+		"both tries fail":        {failures: 2, dialErr: errDial, wantCalls: 2, wantErr: errDial},
+		"timeout is not retried": {failures: 1, dialErr: os.ErrDeadlineExceeded, wantCalls: 1, wantErr: os.ErrDeadlineExceeded},
+		"canceled while waiting": {failures: 1, dialErr: errDial, cancel: true, wantCalls: 1, wantErr: context.Canceled},
+	} {
+		t.Run(name, func(t *testing.T) {
+			reader := sdkmetric.NewManualReader()
+			mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+			otel.SetMeterProvider(mp)
+			require.NoError(t, metrics.Reinitialize())
+			t.Cleanup(func() { _ = mp.Shutdown(context.Background()) })
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			calls := 0
+			dial := retryDial(func(context.Context, string, string) (net.Conn, error) {
+				calls++
+				if tt.cancel {
+					cancel()
+				}
+				if calls <= tt.failures {
+					return nil, tt.dialErr
+				}
+				return &net.TCPConn{}, nil
+			}, "loki-1", log.NewNopLogger())
+
+			conn, err := dial(ctx, "tcp", "loki:3100")
+			require.ErrorIs(t, err, tt.wantErr)
+			require.Equal(t, tt.wantErr == nil, conn != nil)
+			require.Equal(t, tt.wantCalls, calls)
+
+			var rm metricdata.ResourceMetrics
+			require.NoError(t, reader.Collect(t.Context(), &rm))
+			retries := 0
+			for _, sm := range rm.ScopeMetrics {
+				for _, m := range sm.Metrics {
+					if m.Name != "lokxy_connection_retries_total" {
+						continue
+					}
+					for _, dp := range m.Data.(metricdata.Sum[int64]).DataPoints {
+						group, _ := dp.Attributes.Value("server_group")
+						require.Equal(t, "loki-1", group.AsString())
+						retries += int(dp.Value)
+					}
+				}
+			}
+			require.Equal(t, tt.wantCalls-1, retries)
+		})
+	}
+}
+
+func TestCreateHTTPClient_RetriesConnection(t *testing.T) {
+	client, err := createHTTPClient(mkConfig("http://127.0.0.1:1").ServerGroups[0], log.NewNopLogger())
+	require.NoError(t, err)
+
+	start := time.Now()
+	resp, err := client.Get("http://127.0.0.1:1")
+	if resp != nil {
+		resp.Body.Close()
+	}
+	require.Error(t, err)
+	require.GreaterOrEqual(t, time.Since(start), minRetryWait, "the client must wait and dial again")
+}
 
 func TestProxy_ApiRoute_FanOutAndAggregateHook(t *testing.T) {
 	logger := log.NewNopLogger()

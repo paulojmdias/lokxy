@@ -56,7 +56,7 @@ func HandleLokiLabels(_ context.Context, w http.ResponseWriter, results <-chan *
 
 	// Encode the final response
 	finalResponse := map[string]any{
-		"status": "success",
+		"status": statusSuccess,
 		"data":   finalLabelValues,
 	}
 

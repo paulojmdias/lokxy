@@ -42,6 +42,17 @@ has the status of every error response.
 This one counts every failure of an [optional backend](partial-results.md), error responses included.
 Its extra `outcome` label is `ignored` for `ignore_error` and `downgraded` for `downgrade_error`.
 
+## Connections
+
+> **Requires Lokxy v0.10.0 or newer.**
+
+| Metric | Type | Description |
+|---|---|---|
+| `lokxy_connection_retries_total` | counter | Failed connections to a backend that Lokxy tried again. Timeouts are not retried. |
+
+Its only label is `server_group`. It rises even when the retry works and the query succeeds, so it shows
+a backend whose pods come and go.
+
 ## Configuration reload
 
 > **Requires Lokxy v0.10.0 or newer.**
