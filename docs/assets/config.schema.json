@@ -81,6 +81,18 @@
           "type": "boolean",
           "default": false
         },
+        "match_labels": {
+          "description": "Label values this backend has. Queries that select none of them are not sent to it.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": ["string", "number", "boolean"],
+              "not": { "type": "string", "pattern": "\\.[*+]|^\\^|\\$$" }
+            }
+          }
+        },
         "http_client_config": { "$ref": "#/definitions/http_client_config" }
       }
     },
