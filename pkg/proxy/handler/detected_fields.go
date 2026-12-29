@@ -129,6 +129,7 @@ func HandleLokiDetectedFields(ctx context.Context, w http.ResponseWriter, result
 				metrics.RequestFailures.Add(ctx, 1, metric.WithAttributes(
 					attribute.String("path", "/loki/api/v1/detected_fields"),
 					attribute.String("method", "GET"),
+					attribute.String("server_group", backendResp.BackendName),
 					attribute.String("error_type", "nil_response"),
 				))
 			}
@@ -147,6 +148,7 @@ func HandleLokiDetectedFields(ctx context.Context, w http.ResponseWriter, result
 				metrics.RequestFailures.Add(ctx, 1, metric.WithAttributes(
 					attribute.String("path", "/loki/api/v1/detected_fields"),
 					attribute.String("method", "GET"),
+					attribute.String("server_group", backendResp.BackendName),
 					attribute.String("error_type", "read_body_failed"),
 				))
 			}
@@ -232,6 +234,7 @@ func HandleLokiDetectedFieldValues(ctx context.Context, w http.ResponseWriter, r
 				metrics.RequestFailures.Add(ctx, 1, metric.WithAttributes(
 					attribute.String("path", "/loki/api/v1/detected_field/{name}/values"),
 					attribute.String("method", "GET"),
+					attribute.String("server_group", backendResp.BackendName),
 					attribute.String("error_type", "nil_response"),
 				))
 			}
@@ -250,6 +253,7 @@ func HandleLokiDetectedFieldValues(ctx context.Context, w http.ResponseWriter, r
 				metrics.RequestFailures.Add(ctx, 1, metric.WithAttributes(
 					attribute.String("path", "/loki/api/v1/detected_field/{name}/values"),
 					attribute.String("method", "GET"),
+					attribute.String("server_group", backendResp.BackendName),
 					attribute.String("error_type", "read_body_failed"),
 				))
 			}
@@ -268,6 +272,7 @@ func HandleLokiDetectedFieldValues(ctx context.Context, w http.ResponseWriter, r
 				metrics.RequestFailures.Add(ctx, 1, metric.WithAttributes(
 					attribute.String("path", "/loki/api/v1/detected_field/{name}/values"),
 					attribute.String("method", "GET"),
+					attribute.String("server_group", backendResp.BackendName),
 					attribute.String("error_type", "json_unmarshal_failed"),
 				))
 			}

@@ -51,6 +51,7 @@ func HandleLokiPatterns(ctx context.Context, w http.ResponseWriter, results <-ch
 				metrics.RequestFailures.Add(ctx, 1, metric.WithAttributes(
 					attribute.String("path", "/loki/api/v1/patterns"),
 					attribute.String("method", "GET"),
+					attribute.String("server_group", backendResp.BackendName),
 					attribute.String("error_type", "nil_response"),
 				))
 			}
@@ -73,6 +74,7 @@ func HandleLokiPatterns(ctx context.Context, w http.ResponseWriter, results <-ch
 					metrics.RequestFailures.Add(ctx, 1, metric.WithAttributes(
 						attribute.String("path", "/loki/api/v1/patterns"),
 						attribute.String("method", "GET"),
+						attribute.String("server_group", backendResp.BackendName),
 						attribute.String("error_type", "read_body_failed"),
 					))
 				}
@@ -94,6 +96,7 @@ func HandleLokiPatterns(ctx context.Context, w http.ResponseWriter, results <-ch
 					metrics.RequestFailures.Add(ctx, 1, metric.WithAttributes(
 						attribute.String("path", "/loki/api/v1/patterns"),
 						attribute.String("method", "GET"),
+						attribute.String("server_group", backendResp.BackendName),
 						attribute.String("error_type", "json_unmarshal_failed"),
 					))
 				}

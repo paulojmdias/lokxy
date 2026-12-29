@@ -47,6 +47,7 @@
     "testlocal",
     "Traefik",
     "traefik",
+    "unmarshal",
     "unmarshall",
     "unrouted",
     "upgrader",
