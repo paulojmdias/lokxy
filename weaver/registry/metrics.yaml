@@ -85,6 +85,17 @@ groups:
         examples: ["ignored", "downgraded"]
         requirement_level: required
 
+  - id: metric.lokxy.connection.retries
+    type: metric
+    metric_name: lokxy_connection_retries_total
+    instrument: counter
+    unit: "{retry}"
+    stability: development
+    brief: Total number of backend connections retried after a failed attempt
+    attributes:
+      - ref: server_group
+        requirement_level: required
+
   - id: metric.lokxy.config.last_reload_successful
     type: metric
     metric_name: lokxy_config_last_reload_successful
