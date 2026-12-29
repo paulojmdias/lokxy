@@ -4,12 +4,13 @@ GOCMD?= go
 GOOS=$(shell $(GOCMD) env GOOS)
 GOARCH=$(shell $(GOCMD) env GOARCH)
 GOFILES := $(shell find . -name "*.go" -type f ! -path "./vendor/*")
-GOLANGCI_LINT_VERSION:=v2.16.0
-GOVULNCHECK_VERSION:=v1.10.0
-BENCHSTAT_VERSION:=v0.0.0-20261209194708-331cfee220ce
-GOLANGCI_LINT ?= golangci-lint
-GOFUMPT ?= gofumpt
-GOIMPORTS ?= goimports
+# Tool versions are pinned in internal/tools/go.mod.
+GO_TOOL := $(GOCMD) tool -modfile=internal/tools/go.mod
+GOLANGCI_LINT ?= $(GO_TOOL) golangci-lint
+GOFUMPT ?= $(GO_TOOL) gofumpt
+GOIMPORTS ?= $(GO_TOOL) goimports
+GOVULNCHECK ?= $(GO_TOOL) govulncheck
+BENCHSTAT ?= $(GO_TOOL) benchstat
 VERSION := $(shell git describe --tags --abbrev=0 --match 'v*')
 REVISION := $(shell git rev-parse --short HEAD)
 
@@ -57,7 +58,7 @@ benchmark-compare:
 		$(BENCH_CMD) >> "$$dir/head.txt"; \
 		(cd "$$dir/base" && $(BENCH_CMD)) >> "$$dir/base.txt"; \
 	done; \
-	(cd "$$dir" && GOTOOLCHAIN=auto $(GOCMD) run golang.org/x/perf/cmd/benchstat@$(BENCHSTAT_VERSION) base.txt head.txt > stat.txt); \
+	GOTOOLCHAIN=auto $(BENCHSTAT) base.txt="$$dir/base.txt" head.txt="$$dir/head.txt" > "$$dir/stat.txt"; \
 	{ echo '## Benchmarks: base vs head'; \
 	  echo '`~` means no significant difference.'; \
 	  echo '```'; cat "$$dir/stat.txt"; echo '```'; } > $(BENCH_REPORT); \
@@ -80,15 +81,6 @@ run:
 	  			  -X main.Revision=$(REVISION)" \
 		cmd/main.go
 
-.PHONY: lint-install
-lint-install:
-	$(GOCMD) install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
-
-.PHONY: fmt-install
-fmt-install:
-	$(GOCMD) install mvdan.cc/gofumpt@latest
-	$(GOCMD) install golang.org/x/tools/cmd/goimports@latest
-
 .PHONY: lint
 lint:
 	$(GOLANGCI_LINT) run --timeout=10m
@@ -96,11 +88,12 @@ lint:
 .PHONY: tidy-check
 tidy-check:
 	$(GOCMD) mod tidy -diff
+	$(GOCMD) -C internal/tools mod tidy -diff
 
 # GOTOOLCHAIN=auto lets govulncheck build with the Go release it requires.
 .PHONY: govulncheck
 govulncheck:
-	GOTOOLCHAIN=auto $(GOCMD) run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./...
+	GOTOOLCHAIN=auto $(GOVULNCHECK) ./...
 
 .PHONY: fmt
 fmt:
