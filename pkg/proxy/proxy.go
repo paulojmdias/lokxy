@@ -106,19 +106,25 @@ type dialFn func(ctx context.Context, network, addr string) (net.Conn, error)
 
 // retryDial tries once more when a connection cannot be opened, for example
 // because a Kubernetes Service still points to a pod that is gone. No request
-// has been sent at that point, so this is safe for any method.
-func retryDial(dial dialFn) dialFn {
+// has been sent at that point, so this is safe for any method. Timeouts are not
+// retried, so a backend that does not answer costs one dial timeout, not two.
+func retryDial(dial dialFn, serverGroup string, logger log.Logger) dialFn {
 	return func(ctx context.Context, network, addr string) (net.Conn, error) {
 		conn, err := dial(ctx, network, addr)
 		if err == nil {
 			return conn, nil
 		}
+		if netErr, ok := errors.AsType[net.Error](err); ok && netErr.Timeout() {
+			return nil, err
+		}
 		select {
 		case <-ctx.Done():
-			return nil, err
+			return nil, ctx.Err()
 		case <-time.After(minRetryWait + rand.N(2*minRetryWait)):
-			return dial(ctx, network, addr)
 		}
+		metrics.ConnectionRetries.Add(ctx, 1, metric.WithAttributes(attribute.String("server_group", serverGroup)))
+		level.Debug(logger).Log("msg", "Retrying failed connection", "instance", serverGroup, "err", err)
+		return dial(ctx, network, addr)
 	}
 }
 
@@ -192,7 +198,7 @@ func createHTTPClient(instance cfg.ServerGroup, logger log.Logger) (*http.Client
 
 	transport := &http.Transport{
 		TLSClientConfig:       tlsConfig,
-		DialContext:           retryDial(dialer.DialContext),
+		DialContext:           retryDial(dialer.DialContext, instance.Name, logger),
 		DisableKeepAlives:     tc.DisableKeepAlives,
 		MaxIdleConns:          maxIdleConns,
 		MaxIdleConnsPerHost:   maxIdleConnsPerHost,
