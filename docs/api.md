@@ -42,6 +42,12 @@ Lokxy is read-only. It treats any other path like this:
 | Other methods on those paths, such as a push, a log deletion or a change to a rule | `405` |
 | Any other path, such as `/metrics` or `/config` | `404` |
 
+Loki also accepts `POST` for some reads that Lokxy does not merge, such as `/loki/api/v1/format_query`
+and `/loki/api/v1/index/shards`. Use `GET` for those: Lokxy answers a `POST` with a `405`.
+
+The deprecated `/api/prom/` query endpoints are not merged either: use their `/loki/api/v1/`
+replacements.
+
 Send logs, deletions and rule changes straight to each Loki. The metrics of Lokxy are on
 [their own port](metrics.md).
 
