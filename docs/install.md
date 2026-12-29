@@ -60,7 +60,7 @@ Each release also has a checksums file to verify the download with `sha256sum`.
 ## Build from source
 
 You need Git and the Go version in
-[`go.mod`](https://github.com/paulojmdias/lokxy/blob/main/go.mod) (1.26 or newer).
+[`go.mod`](https://github.com/paulojmdias/lokxy/blob/main/go.mod) (1.27 or newer).
 
 ```sh
 git clone https://github.com/paulojmdias/lokxy.git

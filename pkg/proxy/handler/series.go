@@ -44,7 +44,7 @@ func HandleLokiSeries(_ context.Context, w http.ResponseWriter, results <-chan *
 
 	// Prepare final response
 	finalResponse := map[string]any{
-		"status": "success",
+		"status": statusSuccess,
 		"data":   mergedSeries,
 	}
 
