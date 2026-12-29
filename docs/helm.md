@@ -63,14 +63,34 @@ All the values are in the
 
 ## Credentials
 
-If the configuration holds tokens, store it in a Secret:
+Keep tokens in a Secret of your own and load them as
+[environment variables](configuration.md#environment-variables). With a Secret `lokxy-credentials`
+that has the key `LOKI_TOKEN`:
+
+```yaml
+deployment:
+  extraEnvFrom:
+    - secretRef:
+        name: lokxy-credentials
+
+config: |
+  server_groups:
+    - name: loki
+      url: https://loki.example.com
+      timeout: 30
+      headers:
+        Authorization: Bearer ${LOKI_TOKEN}
+```
+
+Restart the pods after you change that Secret.
+
+> **Requires Lokxy v0.10.0 or newer.** Check `image.tag` first.
+
+With older versions, the token has to be in the configuration itself. Store all of it in a Secret:
 
 ```yaml
 configStorageType: Secret
 ```
-
-Lokxy does not expand environment variables in its configuration, so a credential has to be in
-the file itself.
 
 ## TLS files
 

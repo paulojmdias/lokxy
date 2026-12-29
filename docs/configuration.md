@@ -32,8 +32,34 @@ logging:
   format: json
 ```
 
-The file is read as is: environment variables in it are not expanded, and unknown keys are ignored
-without an error, so check the spelling of a setting that seems to have no effect.
+Unknown keys are ignored without an error, so check the spelling of a setting that seems to have no
+effect.
+
+## Environment variables
+
+> **Requires Lokxy v0.10.0 or newer.** Older versions use the text `${LOKI_TOKEN}` as it is.
+
+Text values can take environment variables, so that credentials stay out of the file:
+
+```yaml
+server_groups:
+  - name: loki-eu
+    url: https://loki-eu.example.com
+    timeout: 30
+    headers:
+      Authorization: Bearer ${LOKI_TOKEN}
+```
+
+- This works for `name`, `url`, `headers`, the TLS file paths, `level` and `format`, but not for keys,
+  numbers, durations or booleans.
+- A variable that is not set is an error: Lokxy does not start, and a [reload](reloading.md) keeps the
+  previous configuration. An empty variable is allowed. There is no syntax for a default value.
+- Write `$${` for a literal `${`. A `$` without a brace needs no change.
+- A running process keeps its environment, so restart Lokxy after changing a variable.
+
+Put credentials in `headers`, not in `url`, because Lokxy logs URLs. With `level: debug` it also logs
+request headers: it hides `Authorization`, cookies and names that contain `token`, `secret` or
+`password`, but not others, such as `X-Api-Key`.
 
 ## server_groups
 
