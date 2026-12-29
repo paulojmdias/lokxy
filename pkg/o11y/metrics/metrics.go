@@ -34,6 +34,9 @@ var (
 	// downgrade_error. The "outcome" attribute distinguishes the two.
 	RequestDegraded metric.Int64Counter = noop.Int64Counter{}
 
+	// ConnectionRetries counts failed backend connections that were tried again.
+	ConnectionRetries metric.Int64Counter = noop.Int64Counter{}
+
 	// ConfigReloadSuccessful reports whether the last configuration load or
 	// reload attempt succeeded (1) or failed (0).
 	ConfigReloadSuccessful metric.Int64Gauge = noop.Int64Gauge{}
@@ -133,6 +136,13 @@ func createMetrics() error {
 	)
 	if err != nil {
 		return fmt.Errorf("failed to create RequestDegraded metric: %w", err)
+	}
+
+	ConnectionRetries, err = meter.Int64Counter("lokxy_connection_retries_total",
+		metric.WithDescription("Total number of backend connections retried after a failed attempt"),
+	)
+	if err != nil {
+		return fmt.Errorf("failed to create ConnectionRetries metric: %w", err)
 	}
 
 	ConfigReloadSuccessful, err = meter.Int64Gauge("lokxy_config_last_reload_successful",
