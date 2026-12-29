@@ -20,7 +20,7 @@ scrape_configs:
 |---|---|---|
 | `lokxy_request_count_total` | counter | Requests sent to backends |
 | `lokxy_request_duration_seconds` | histogram | Time until a backend's response headers arrive |
-| `lokxy_request_failures_total` | counter | Requests that got no usable response, such as connection errors and timeouts |
+| `lokxy_request_failures_total` | counter | Requests that got no usable response, such as connection errors, timeouts and responses that are not valid JSON |
 | `lokxy_request_degraded_total` | counter | Failures that did not fail the query |
 
 They count requests to backends, not requests from clients: one query over three backends adds three.
