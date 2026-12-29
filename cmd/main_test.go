@@ -121,7 +121,7 @@ server_groups:
 		defer reloadResp.Body.Close()
 		require.Equal(t, http.StatusOK, reloadResp.StatusCode)
 
-		req, err := http.NewRequest("GET", "http://localhost:3100/", nil)
+		req, err := http.NewRequest("GET", "http://localhost:3100/loki/api/v1/status/buildinfo", nil)
 		if err != nil {
 			t.Fatalf("Failed to create request: %v", err)
 		}
