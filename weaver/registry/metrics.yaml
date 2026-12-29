@@ -49,7 +49,9 @@ groups:
     instrument: counter
     unit: "{request}"
     stability: development
-    brief: Total number of upstream requests that resulted in an error
+    brief: >
+      Total number of upstream requests that got no usable response, including
+      5xx, 401, 403 and 429 responses
     attributes:
       - ref: path
         requirement_level: required

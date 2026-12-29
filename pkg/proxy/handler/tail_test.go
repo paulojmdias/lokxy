@@ -510,3 +510,51 @@ func TestHandleTailWebSocket_StalledClient(t *testing.T) {
 	waitClosed(t, done, "handler did not return")
 	require.Contains(t, logs.String(), "Error writing to client WebSocket")
 }
+
+func TestHandleTailWebSocket_RefusedHandshake(t *testing.T) {
+	for name, tt := range map[string]struct {
+		status int
+		want   int64
+	}{
+		"refused-500": {http.StatusInternalServerError, 1},
+		"refused-400": {http.StatusBadRequest, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tt.status)
+			}))
+			t.Cleanup(upstream.Close)
+			config := &cfg.Config{ServerGroups: []cfg.ServerGroup{{Name: name, URL: upstream.URL}}}
+			done := make(chan struct{})
+			proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				defer close(done)
+				HandleTailWebSocket(r.Context(), w, r, config, log.NewNopLogger())
+			}))
+			t.Cleanup(proxy.Close)
+
+			client, resp, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(proxy.URL, "http"), nil)
+			if err == nil {
+				resp.Body.Close()
+				t.Cleanup(func() { client.Close() })
+			}
+			waitClosed(t, done, "handler did not return")
+
+			var rm metricdata.ResourceMetrics
+			require.NoError(t, metricReader.Collect(context.Background(), &rm))
+			var got int64
+			for _, sm := range rm.ScopeMetrics {
+				for _, m := range sm.Metrics {
+					if m.Name != "lokxy_request_failures_total" {
+						continue
+					}
+					for _, dp := range m.Data.(metricdata.Sum[int64]).DataPoints {
+						if backend, _ := dp.Attributes.Value("server_group"); backend.AsString() == name {
+							got += dp.Value
+						}
+					}
+				}
+			}
+			require.Equal(t, tt.want, got)
+		})
+	}
+}

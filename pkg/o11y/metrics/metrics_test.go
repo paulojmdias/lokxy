@@ -68,3 +68,12 @@ func TestInitMetrics(t *testing.T) {
 	// Look for the metric with its full format including OpenTelemetry labels
 	require.Contains(t, metricsData, `lokxy_request_count_total{otel_scope_name="lokxy",otel_scope_schema_url="",otel_scope_version=""} 5`)
 }
+
+func TestIsFailureStatus(t *testing.T) {
+	for code, want := range map[int]bool{
+		200: false, 204: false, 302: true, 400: false, 401: true, 403: true,
+		404: false, 422: false, 429: true, 499: false, 500: true, 503: true,
+	} {
+		require.Equal(t, want, IsFailureStatus(code), "status %d", code)
+	}
+}

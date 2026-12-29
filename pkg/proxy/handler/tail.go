@@ -197,21 +197,16 @@ func HandleTailWebSocket(ctx context.Context, w http.ResponseWriter, r *http.Req
 				}
 				backendSpan.RecordError(err)
 				backendSpan.SetStatus(codes.Error, "Failed to connect to Loki WebSocket")
-				// Record error count
-				metrics.RequestFailures.Add(upstreamCtx, 1, metric.WithAttributes(
-					attribute.String("path", "/loki/api/v1/tail"),
-					attribute.String("method", "GET"),
-					attribute.String("server_group", instance.Name),
-				))
-				level.Error(logger).Log("msg", "Failed to connect to Loki WebSocket", "instance", instance.Name, "err", err)
-				if resp != nil {
-					backendSpan.SetAttributes(attribute.Int("upstream.handshake_status", resp.StatusCode))
-					// Record error count
+				if resp == nil || metrics.IsFailureStatus(resp.StatusCode) {
 					metrics.RequestFailures.Add(upstreamCtx, 1, metric.WithAttributes(
 						attribute.String("path", "/loki/api/v1/tail"),
 						attribute.String("method", "GET"),
 						attribute.String("server_group", instance.Name),
 					))
+				}
+				level.Error(logger).Log("msg", "Failed to connect to Loki WebSocket", "instance", instance.Name, "err", err)
+				if resp != nil {
+					backendSpan.SetAttributes(attribute.Int("upstream.handshake_status", resp.StatusCode))
 					body, _ := io.ReadAll(resp.Body)
 					resp.Body.Close()
 					level.Error(logger).Log("msg", "Handshake response", "status", resp.StatusCode, "body", string(body))
