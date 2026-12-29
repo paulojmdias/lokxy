@@ -59,12 +59,8 @@ You need:
 - Go (the version in [`go.mod`](go.mod); CI uses the same one)
 - `make`
 - Docker or Podman for the demo stack and integration tests
-- `golangci-lint`, `gofumpt` and `goimports`:
 
-```sh
-make lint-install
-make fmt-install
-```
+`make fmt` and `make lint` download and build their tools on the first run.
 
 Clone, build and run:
 
