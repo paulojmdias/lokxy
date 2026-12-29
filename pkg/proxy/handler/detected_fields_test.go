@@ -31,7 +31,7 @@ func TestDetectedFields_VariantA_Single(t *testing.T) {
 	logger := log.NewNopLogger()
 	body := `{
 		"fields":[
-			{"label":"app","type":"string","cardinality":3,"parsers":["logfmt"]},
+			{"label":"app","type":"string","cardinality":3,"parsers":["json"],"jsonPath":["kubernetes","app"]},
 			{"label":"instance","type":"string","cardinality":2,"parsers":null}
 		],
 		"limit": 1000
@@ -52,6 +52,8 @@ func TestDetectedFields_VariantA_Single(t *testing.T) {
 	require.NotNil(t, out.Limit)
 	require.Equal(t, 1000, *out.Limit)
 	require.Len(t, out.Fields, 2)
+
+	require.Equal(t, []string{"kubernetes", "app"}, out.Fields[0].JSONPath)
 
 	// ensure sort by label
 	for i := 1; i < len(out.Fields); i++ {
@@ -139,43 +141,12 @@ func TestDetectedFields_InvalidJSONAndReaderErr(t *testing.T) {
 
 // ----------------- /detected_field/{name}/values tests -----------------
 
-func TestDetectedFieldValues_SingleAndSorted(t *testing.T) {
-	logger := log.NewNopLogger()
-	fieldName := "job"
-
-	body := `{
-		"label":"job",
-		"values":[
-			{"value":"api","count":2},
-			{"value":"worker","count":1}
-		]
-	}`
-
-	results := make(chan *proxyresponse.BackendResponse, 1)
-	rec := httptest.NewRecorder()
-	rec.WriteString(body)
-	results <- wrapResponse(rec.Result())
-	close(results)
-
-	w := httptest.NewRecorder()
-	HandleLokiDetectedFieldValues(t.Context(), w, results, fieldName, logger)
-
-	var out LokiDetectedFieldValuesResponse
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &out))
-
-	require.Equal(t, fieldName, out.Field)
-	for i := 1; i < len(out.Values); i++ {
-		require.LessOrEqual(t, out.Values[i-1].Value, out.Values[i].Value, "values not sorted")
-	}
-}
-
 func TestDetectedFieldValues_MergeAcrossBackends(t *testing.T) {
-	logger := log.NewNopLogger()
-	fieldName := "job"
-
+	// Responses as returned by Loki 3.7; a backend without the field returns an empty object.
 	responses := []string{
-		`{"field":"job","values":[{"value":"api","count":2},{"value":"worker","count":1}]}`,
-		`{"label":"job","values":[{"value":"api","count":3},{"value":"scheduler","count":4}]}`,
+		`{"limit":1000,"values":["worker","api"]}`,
+		`{}`,
+		`{"limit":1000,"values":["scheduler","api"]}`,
 	}
 
 	results := make(chan *proxyresponse.BackendResponse, len(responses))
@@ -187,18 +158,40 @@ func TestDetectedFieldValues_MergeAcrossBackends(t *testing.T) {
 	close(results)
 
 	w := httptest.NewRecorder()
-	HandleLokiDetectedFieldValues(t.Context(), w, results, fieldName, logger)
+	HandleLokiDetectedFieldValues(t.Context(), w, results, "job", log.NewNopLogger())
 
-	var out LokiDetectedFieldValuesResponse
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &out))
+	require.JSONEq(t, `{"field":"job","values":["api","scheduler","worker"],"limit":1000}`, w.Body.String())
+}
 
-	want := map[string]int{"api": 5, "worker": 1, "scheduler": 4}
-	require.Len(t, out.Values, len(want))
-	got := map[string]int{}
-	for _, v := range out.Values {
-		got[v.Value] = v.Count
+func TestDetectedFields_LimitAppliesToMergedResult(t *testing.T) {
+	backends := func(bodies ...string) <-chan *proxyresponse.BackendResponse {
+		results := make(chan *proxyresponse.BackendResponse, len(bodies))
+		for _, body := range bodies {
+			rec := httptest.NewRecorder()
+			rec.WriteString(body)
+			results <- wrapResponse(rec.Result())
+		}
+		close(results)
+		return results
 	}
-	require.Equal(t, want, got)
+
+	w := httptest.NewRecorder()
+	HandleLokiDetectedFieldValues(t.Context(), w, backends(
+		`{"limit":2,"values":["d","a"]}`,
+		`{"limit":2,"values":["c","b"]}`,
+	), "job", log.NewNopLogger())
+	require.JSONEq(t, `{"field":"job","values":["a","b"],"limit":2}`, w.Body.String())
+
+	w = httptest.NewRecorder()
+	HandleLokiDetectedFields(t.Context(), w, backends(
+		`{"limit":2,"fields":[{"label":"d","type":"string","cardinality":1,"parsers":null},{"label":"a","type":"string","cardinality":1,"parsers":null}]}`,
+		`{"limit":2,"fields":[{"label":"c","type":"string","cardinality":1,"parsers":null},{"label":"b","type":"string","cardinality":1,"parsers":null}]}`,
+	), nil, log.NewNopLogger())
+	var out LokiDetectedFieldsOut
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &out))
+	require.Len(t, out.Fields, 2)
+	require.Equal(t, "a", out.Fields[0].Label)
+	require.Equal(t, "b", out.Fields[1].Label)
 }
 
 func TestDetectedFieldValues_InvalidJSONAndReaderErr(t *testing.T) {
@@ -223,14 +216,14 @@ func TestDetectedFieldValues_InvalidJSONAndReaderErr(t *testing.T) {
 func TestAddDetectedField_EmptyLabel(t *testing.T) {
 	// addDetectedField should silently skip entries with an empty label.
 	merged := make(map[string]*fieldAgg)
-	addDetectedField(merged, "", "keyword", 10, []string{"json"})
+	addDetectedField(merged, "", "keyword", 10, []string{"json"}, nil)
 	require.Empty(t, merged, "empty label should not be added to merged map")
 }
 
 func TestAddDetectedField_AccumulatesCardinality(t *testing.T) {
 	merged := make(map[string]*fieldAgg)
-	addDetectedField(merged, "level", "keyword", 5, []string{"json"})
-	addDetectedField(merged, "level", "", 3, []string{"logfmt"})
+	addDetectedField(merged, "level", "keyword", 5, []string{"json"}, nil)
+	addDetectedField(merged, "level", "", 3, []string{"logfmt"}, []string{"log", "level"})
 
 	agg, ok := merged["level"]
 	require.True(t, ok)
@@ -238,6 +231,7 @@ func TestAddDetectedField_AccumulatesCardinality(t *testing.T) {
 	require.Equal(t, "keyword", agg.typ) // first non-empty type is kept
 	require.Contains(t, agg.pset, "json")
 	require.Contains(t, agg.pset, "logfmt")
+	require.Equal(t, []string{"log", "level"}, agg.jsonPath) // first non-empty path is kept
 }
 
 func TestHandleLokiDetectedFields_NilResponse(t *testing.T) {
