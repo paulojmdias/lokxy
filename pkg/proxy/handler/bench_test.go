@@ -1,7 +1,10 @@
 package handler
 
 import (
+	"fmt"
+	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/go-kit/log"
@@ -132,6 +135,71 @@ func BenchmarkHandleLokiSeries(b *testing.B) {
 				b.StartTimer()
 
 				HandleLokiSeries(b.Context(), w, results, nil, logger)
+			}
+		})
+	}
+}
+
+// largeStreamsBody is a categorized log response with the given number of lines.
+func largeStreamsBody(lines int) string {
+	var b strings.Builder
+	b.WriteString(`{"status":"success","data":{"resultType":"streams","encodingFlags":["categorize-labels"],"result":[{"stream":{"app":"nginx","env":"prod","region":"us-east-1"},"values":[`)
+	for i := range lines {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		fmt.Fprintf(&b, `["%d","{\"level\":\"info\",\"msg\":\"GET /api/v1/users?page=1&size=50\",\"status\":200,\"duration\":\"12ms\",\"user_agent\":\"Mozilla/5.0 (X11; Linux x86_64)\"}",{"structuredMetadata":{"trace_id":"%032d"}}]`, 1700000000000000000+i, i)
+	}
+	b.WriteString(`]}],"stats":{}}}`)
+	return b.String()
+}
+
+// largeMatrixBody is a metric response with the given number of series and
+// points per series.
+func largeMatrixBody(series, points int) string {
+	var b strings.Builder
+	b.WriteString(`{"status":"success","data":{"resultType":"matrix","result":[`)
+	for i := range series {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		fmt.Fprintf(&b, `{"metric":{"app":"app-%d","env":"prod"},"values":[`, i)
+		for j := range points {
+			if j > 0 {
+				b.WriteByte(',')
+			}
+			fmt.Fprintf(&b, `[%d,"%f"]`, 1700000000+j*15, float64(i+j)*1.234567)
+		}
+		b.WriteString(`]}`)
+	}
+	b.WriteString(`],"stats":{}}}`)
+	return b.String()
+}
+
+// discardResponse drops the body, so that only the handler is measured.
+type discardResponse struct{ header http.Header }
+
+func (d discardResponse) Header() http.Header         { return d.header }
+func (d discardResponse) Write(p []byte) (int, error) { return len(p), nil }
+func (d discardResponse) WriteHeader(int)             {}
+
+func BenchmarkHandleLokiQueries_Large(b *testing.B) {
+	logger := log.NewNopLogger()
+	for _, payload := range []struct {
+		name string
+		body string
+	}{
+		{"streams", largeStreamsBody(5000)},
+		{"matrix", largeMatrixBody(300, 240)},
+	} {
+		b.Run(payload.name+"/3backends", func(b *testing.B) {
+			b.ReportAllocs()
+			for range b.N {
+				b.StopTimer()
+				results := makeResults(3, payload.body)
+				b.StartTimer()
+
+				HandleLokiQueries(b.Context(), discardResponse{http.Header{}}, results, nil, logger)
 			}
 		})
 	}
