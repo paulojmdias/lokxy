@@ -353,11 +353,9 @@ func (p *Proxy) Handler() func(http.ResponseWriter, *http.Request) {
 
 func (p *Proxy) vectorQueryHandler(query string) transformFn {
 	return func(ctx context.Context, w http.ResponseWriter, results <-chan *proxyresponse.BackendResponse, warnings []string, logger log.Logger) {
-		strategy := p.state.Load().config.VectorMergeStrategy
-		if strategy == handler.VectorMergeSum && !isAdditiveVectorQuery(query) {
-			strategy = handler.VectorMergeDedupe
-		} else if strategy == "" {
-			strategy = handler.VectorMergeDedupe
+		strategy := handler.VectorMergeDedupe
+		if p.state.Load().config.VectorMergeStrategy == handler.VectorMergeSum && isAdditiveVectorQuery(query) {
+			strategy = handler.VectorMergeSum
 		}
 		handler.HandleLokiQueriesWithVectorMerge(ctx, w, results, warnings, logger, strategy)
 	}
